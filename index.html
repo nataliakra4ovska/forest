@@ -35,14 +35,18 @@ const ALTAR_PROPS=[
 ];
 // Избушка появляется у лесоруба после HUT_LOGS доставленных брёвен
 const HUT_LOGS=10,HUT_ALTAR_DIST=380,HUT_TREE_DIST=110,HUT_HUT_DIST=170,HUT_CHAR_DIST=150;
+// Уровень избушки = сколько брёвен её хозяин получает с одного дерева.
+// cost — цена перехода на этот уровень в брёвнах из рюкзака героя
+const HUT_LEVELS=[{cost:0},{cost:5},{cost:10}];
+const HUT_UPGRADE_DIST=90;
 const ALTAR_TX=10,ALTAR_TY=8;
 const ALTAR_X=ALTAR_TX*TILE+TILE/2,ALTAR_Y=ALTAR_TY*TILE+TILE/2;
 
 function mulberry32(seed){return()=>{seed|=0;seed=seed+0x6D2B79F5|0;let t=Math.imul(seed^seed>>>15,1|seed);t=t+Math.imul(t^t>>>7,61|t)^t;return((t^t>>>14)>>>0)/4294967296;};}
 function buildWorld(rng){const tiles=[];for(let y=0;y<WORLD_H;y++){tiles[y]=[];for(let x=0;x<WORLD_W;x++){const n=rng();tiles[y][x]=n<0.12?1:n<0.18?2:0;}}return tiles;}
-function buildTrees(rng){const trees=[],cx=WORLD_W/2,cy=WORLD_H/2;for(let i=0;i<TREE_COUNT*4&&trees.length<TREE_COUNT;i++){const tx=2+Math.floor(rng()*(WORLD_W-4)),ty=2+Math.floor(rng()*(WORLD_H-4));if(Math.abs(tx-cx)<4&&Math.abs(ty-cy)<4)continue;if(Math.abs(tx-ALTAR_TX)<4&&Math.abs(ty-ALTAR_TY)<4)continue;let ok=true;for(const t of trees)if(Math.abs(t.tx-tx)<2&&Math.abs(t.ty-ty)<2){ok=false;break;}if(!ok)continue;const size=0.75+rng()*0.5;trees.push({id:trees.length,tx,ty,x:tx*TILE+TILE/2,y:ty*TILE+TILE/2,health:3,maxHealth:3,chopped:false,chopAnim:0,size,leafColor:rng()>0.3?0:1});}return trees;}
+function buildTrees(rng){const trees=[],cx=WORLD_W/2,cy=WORLD_H/2;for(let i=0;i<TREE_COUNT*4&&trees.length<TREE_COUNT;i++){const tx=2+Math.floor(rng()*(WORLD_W-4)),ty=2+Math.floor(rng()*(WORLD_H-4));if(Math.abs(tx-cx)<4&&Math.abs(ty-cy)<4)continue;if(Math.abs(tx-ALTAR_TX)<4&&Math.abs(ty-ALTAR_TY)<4)continue;let ok=true;for(const t of trees)if(Math.abs(t.tx-tx)<2&&Math.abs(t.ty-ty)<2){ok=false;break;}if(!ok)continue;const size=0.75+rng()*0.5;trees.push({tx,ty,x:tx*TILE+TILE/2,y:ty*TILE+TILE/2,health:3,maxHealth:3,chopped:false,chopAnim:0,size,leafColor:rng()>0.3?0:1});}return trees;}
 
-function drawGrass(ctx,tiles,camX,camY,W,H){const PAL=["#4e8a53","#52965a","#478549","#3f7a44"];const s0=Math.floor(camX/TILE),e0=Math.ceil((camX+W)/TILE),s1=Math.floor(camY/TILE),e1=Math.ceil((camY+H)/TILE);for(let ty=s1;ty<=e1;ty++)for(let tx=s0;tx<=e0;tx++){const row=tiles[Math.max(0,Math.min(ty,WORLD_H-1))];const v=row?row[Math.max(0,Math.min(tx,WORLD_W-1))]:0;const sx=tx*TILE-camX,sy=ty*TILE-camY;ctx.fillStyle=PAL[v]??PAL[0];ctx.fillRect(sx,sy,TILE,TILE);if(v===1){ctx.fillStyle="#6abf70";[[6,8],[14,15],[22,7],[40,18],[50,10]].forEach(([ox,oy])=>ctx.fillRect(sx+ox,sy+oy,3,6));}else if(v===2){ctx.fillStyle="#3d6941";for(let i=0;i<3;i++){ctx.beginPath();ctx.arc(sx+10+i*20,sy+10+i*14,4,0,Math.PI*2);ctx.fill();}}}}
+function drawGrass(ctx,tiles,camX,camY,W,H){const PAL=["#4e8a53","#52965a","#478549"];const s0=Math.floor(camX/TILE),e0=Math.ceil((camX+W)/TILE),s1=Math.floor(camY/TILE),e1=Math.ceil((camY+H)/TILE);for(let ty=s1;ty<=e1;ty++)for(let tx=s0;tx<=e0;tx++){const v=tiles[Math.max(0,Math.min(ty,WORLD_H-1))][Math.max(0,Math.min(tx,WORLD_W-1))];const sx=tx*TILE-camX,sy=ty*TILE-camY;ctx.fillStyle=PAL[v];ctx.fillRect(sx,sy,TILE,TILE);if(v===1){ctx.fillStyle="#6abf70";[[6,8],[14,15],[22,7],[40,18],[50,10]].forEach(([ox,oy])=>ctx.fillRect(sx+ox,sy+oy,3,6));}else if(v===2){ctx.fillStyle="#3d6941";for(let i=0;i<3;i++){ctx.beginPath();ctx.arc(sx+10+i*20,sy+10+i*14,4,0,Math.PI*2);ctx.fill();}}}}
 
 function drawAltarGround(ctx,sx,sy){ctx.fillStyle="#c9b06a";ctx.beginPath();ctx.ellipse(sx,sy+6,52,24,0,0,Math.PI*2);ctx.fill();ctx.fillStyle="#d4bc7a";ctx.beginPath();ctx.ellipse(sx-4,sy+2,38,17,0,0,Math.PI*2);ctx.fill();}
 function drawAltarStones(ctx,sx,sy){const SC=["#8a8a8a","#9e9e9e","#707070","#b0b0b0"];for(let i=0;i<8;i++){const a=(i/8)*Math.PI*2-0.2,r=34,px=sx+Math.cos(a)*r,py=sy+8+Math.sin(a)*r*0.42;ctx.fillStyle=SC[i%4];ctx.beginPath();ctx.ellipse(px,py,9,6,a*0.4,0,Math.PI*2);ctx.fill();ctx.fillStyle="rgba(255,255,255,0.15)";ctx.beginPath();ctx.ellipse(px-2,py-1,4,2.5,a*0.4,0,Math.PI*2);ctx.fill();}}
@@ -52,7 +56,7 @@ function drawAltar(ctx,altar,camX,camY,ts){const sx=altar.x-camX,sy=altar.y-camY
 function drawTree(ctx,tree,camX,camY){const sx=tree.x-camX,sy=tree.y-camY,s=tree.size*(0.3+0.7*(tree.grow??1));const shake=tree.chopAnim>0?Math.sin(tree.chopAnim*0.8)*4*(tree.chopAnim/10):0;if(tree.chopped){ctx.fillStyle="#6b4226";ctx.fillRect(sx-10,sy-4,20,12);ctx.fillStyle="#8b5a35";ctx.fillRect(sx-7,sy-2,14,8);ctx.strokeStyle="#7a4a28";ctx.lineWidth=1;ctx.beginPath();ctx.arc(sx,sy+2,3,0,Math.PI*2);ctx.stroke();ctx.beginPath();ctx.arc(sx,sy+2,6,0,Math.PI*2);ctx.stroke();return;}ctx.fillStyle="rgba(0,0,0,0.22)";ctx.beginPath();ctx.ellipse(sx+shake*0.2,sy+8,22*s,9*s,0,0,Math.PI*2);ctx.fill();ctx.fillStyle="#6b4226";ctx.fillRect(sx-9*s+shake,sy-18*s,18*s,32*s);ctx.fillStyle="#8b5a35";ctx.fillRect(sx-5*s+shake,sy-15*s,8*s,26*s);ctx.fillStyle="#5a3518";ctx.fillRect(sx+3*s+shake,sy-15*s,3*s,26*s);const lc=tree.leafColor===0?["#1b4332","#2d6a4f","#40916c","#52b788"]:["#2d4a1e","#4a7c3c","#6aad58","#8fd670"];const cx0=sx+shake,cy0=sy-32*s,r0=28*s,r1=22*s,r2=16*s;ctx.fillStyle=lc[0];ctx.beginPath();ctx.arc(cx0,cy0,r0,0,Math.PI*2);ctx.fill();ctx.beginPath();ctx.arc(cx0-16*s,cy0+10*s,r0*0.75,0,Math.PI*2);ctx.fill();ctx.beginPath();ctx.arc(cx0+16*s,cy0+10*s,r0*0.75,0,Math.PI*2);ctx.fill();ctx.fillStyle=lc[1];ctx.beginPath();ctx.arc(cx0-2,cy0-4,r1,0,Math.PI*2);ctx.fill();ctx.beginPath();ctx.arc(cx0-14*s,cy0+6*s,r1*0.8,0,Math.PI*2);ctx.fill();ctx.beginPath();ctx.arc(cx0+14*s,cy0+6*s,r1*0.8,0,Math.PI*2);ctx.fill();ctx.fillStyle=lc[2];ctx.beginPath();ctx.arc(cx0-4,cy0-6,r2,0,Math.PI*2);ctx.fill();ctx.fillStyle=lc[3];ctx.globalAlpha=0.55;ctx.beginPath();ctx.arc(cx0-8,cy0-14,r2*0.45,0,Math.PI*2);ctx.fill();ctx.globalAlpha=1;if(tree.health<tree.maxHealth){const bx=sx-22,by=sy-68*s;ctx.fillStyle="#300";ctx.fillRect(bx,by,44,7);ctx.fillStyle=tree.health===1?"#e74c3c":"#2ecc71";ctx.fillRect(bx,by,44*(tree.health/tree.maxHealth),7);ctx.strokeStyle="#000";ctx.lineWidth=1;ctx.strokeRect(bx,by,44,7);}}
 
 // Облачение героя по уровню алтаря: 2 — ученик волхва, 3 — волхв
-function drawRobe(ctx,x,y,rank,facing,legSwing){
+function drawRobe(ctx,x,y,rank,facing){
   const hem=rank===3?21:16;
   ctx.fillStyle=rank===3?"#ece6d2":"#d9cba6";ctx.beginPath();ctx.moveTo(x-11,y-10);ctx.lineTo(x+11,y-10);ctx.lineTo(x+(rank===3?15:12),y+hem);ctx.lineTo(x-(rank===3?15:12),y+hem);ctx.fill();
   // красная обережная вышивка: ромбы по подолу и ворот
@@ -82,18 +86,16 @@ function drawStaff(ctx,x,y){
   ctx.fillStyle="#f5c5a0";ctx.fillRect(sx-4,y-2,7,6);
 }
 
-function drawPlayer(ctx,px,py,state){const{rank=1,facing,walkFrame,chopAnim,vx,vy,shirt=["#5b8dd9","#3a70c0","#7aaae8"]}=state;const bob=(vx||vy)?Math.sin(walkFrame*0.55)*2.5:0;const x=Math.round(px),y=Math.round(py+bob);ctx.fillStyle="rgba(0,0,0,0.25)";ctx.beginPath();ctx.ellipse(x,py+22,13,5,0,0,Math.PI*2);ctx.fill();const sw=chopAnim>0?Math.sin(chopAnim*0.5):0;const legSwing=(vx||vy)?Math.sin(walkFrame*0.55)*7:0;ctx.fillStyle="#2c4a8a";ctx.fillRect(x-8,y+10+legSwing,8,13);ctx.fillRect(x,y+10-legSwing,8,13);ctx.fillStyle="#1a2f60";ctx.fillRect(x-8,y+20+legSwing,8,3);ctx.fillRect(x,y+20-legSwing,8,3);ctx.fillStyle=shirt[0];ctx.fillRect(x-11,y-10,22,22);ctx.fillStyle=shirt[1];ctx.fillRect(x-11,y-10,22,4);ctx.fillStyle=shirt[2];ctx.fillRect(x-9,y-8,6,10);if(rank>1)drawRobe(ctx,x,y,rank,facing,legSwing);if(chopAnim>0){const armAngle=-0.8+sw*1.8;ctx.save();ctx.translate(x+13,y-4);ctx.rotate(armAngle);ctx.fillStyle="#f5c5a0";ctx.fillRect(-3,-5,6,16);ctx.fillStyle="#8b5a35";ctx.fillRect(-2,-22,4,24);ctx.fillStyle="#aaaaaa";ctx.fillRect(-8,-28,16,10);ctx.fillStyle="#cccccc";ctx.fillRect(-6,-27,8,7);ctx.fillStyle="#888";ctx.fillRect(-8,-28,5,10);ctx.restore();ctx.save();ctx.translate(x-13,y-4);ctx.rotate(-armAngle*0.3);ctx.fillStyle="#f5c5a0";ctx.fillRect(-3,-5,6,14);ctx.restore();}else{ctx.fillStyle="#f5c5a0";ctx.fillRect(x-17,y-8,6,14);ctx.fillRect(x+11,y-8,6,14);}ctx.fillStyle="#f5c5a0";ctx.fillRect(x-9,y-26,18,18);ctx.fillStyle="#e8b090";ctx.fillRect(x-9,y-10,18,2);ctx.fillStyle="#2c1a0e";if(facing!=="up"){const ey=y-21;ctx.fillRect(x-6,ey,3,3);ctx.fillRect(x+3,ey,3,3);ctx.fillStyle="#fff";ctx.fillRect(x-5,ey,1,1);ctx.fillRect(x+4,ey,1,1);}ctx.fillStyle="#4a2c0e";ctx.fillRect(x-9,y-26,18,6);ctx.fillRect(x-11,y-24,3,10);if(facing!=="up")ctx.fillRect(x+8,y-26,3,8);ctx.fillRect(x-9,y-28,18,3);
+function drawPlayer(ctx,px,py,state){const{rank=1,facing,walkFrame,chopAnim,vx,vy,shirt=["#5b8dd9","#3a70c0","#7aaae8"]}=state;const bob=(vx||vy)?Math.sin(walkFrame*0.55)*2.5:0;const x=Math.round(px),y=Math.round(py+bob);ctx.fillStyle="rgba(0,0,0,0.25)";ctx.beginPath();ctx.ellipse(x,py+22,13,5,0,0,Math.PI*2);ctx.fill();const sw=chopAnim>0?Math.sin(chopAnim*0.5):0;const legSwing=(vx||vy)?Math.sin(walkFrame*0.55)*7:0;ctx.fillStyle="#2c4a8a";ctx.fillRect(x-8,y+10+legSwing,8,13);ctx.fillRect(x,y+10-legSwing,8,13);ctx.fillStyle="#1a2f60";ctx.fillRect(x-8,y+20+legSwing,8,3);ctx.fillRect(x,y+20-legSwing,8,3);ctx.fillStyle=shirt[0];ctx.fillRect(x-11,y-10,22,22);ctx.fillStyle=shirt[1];ctx.fillRect(x-11,y-10,22,4);ctx.fillStyle=shirt[2];ctx.fillRect(x-9,y-8,6,10);if(rank>1)drawRobe(ctx,x,y,rank,facing);if(chopAnim>0){const armAngle=-0.8+sw*1.8;ctx.save();ctx.translate(x+13,y-4);ctx.rotate(armAngle);ctx.fillStyle="#f5c5a0";ctx.fillRect(-3,-5,6,16);ctx.fillStyle="#8b5a35";ctx.fillRect(-2,-22,4,24);ctx.fillStyle="#aaaaaa";ctx.fillRect(-8,-28,16,10);ctx.fillStyle="#cccccc";ctx.fillRect(-6,-27,8,7);ctx.fillStyle="#888";ctx.fillRect(-8,-28,5,10);ctx.restore();ctx.save();ctx.translate(x-13,y-4);ctx.rotate(-armAngle*0.3);ctx.fillStyle="#f5c5a0";ctx.fillRect(-3,-5,6,14);ctx.restore();}else{ctx.fillStyle="#f5c5a0";ctx.fillRect(x-17,y-8,6,14);ctx.fillRect(x+11,y-8,6,14);}ctx.fillStyle="#f5c5a0";ctx.fillRect(x-9,y-26,18,18);ctx.fillStyle="#e8b090";ctx.fillRect(x-9,y-10,18,2);ctx.fillStyle="#2c1a0e";if(facing!=="up"){const ey=y-21;ctx.fillRect(x-6,ey,3,3);ctx.fillRect(x+3,ey,3,3);ctx.fillStyle="#fff";ctx.fillRect(x-5,ey,1,1);ctx.fillRect(x+4,ey,1,1);}ctx.fillStyle="#4a2c0e";ctx.fillRect(x-9,y-26,18,6);ctx.fillRect(x-11,y-24,3,10);if(facing!=="up")ctx.fillRect(x+8,y-26,3,8);ctx.fillRect(x-9,y-28,18,3);
 if(rank>1){if(!(chopAnim>0)){ctx.fillStyle=rank===3?"#ece6d2":"#d9cba6";ctx.fillRect(x-17,y-9,6,10);ctx.fillRect(x+11,y-9,6,10);ctx.fillStyle="#a8261c";ctx.fillRect(x-17,y-1,6,2);ctx.fillRect(x+11,y-1,6,2);}drawVolkhvHead(ctx,x,y,rank,facing,chopAnim>0);if(rank===3&&!(chopAnim>0))drawStaff(ctx,x,y);}}
 function drawLog(ctx,lx,ly,r){ctx.save();ctx.translate(lx,ly);ctx.rotate(r);ctx.fillStyle="#6b4226";ctx.fillRect(-12,-5,24,10);ctx.fillStyle="#8b5a35";ctx.fillRect(-10,-4,20,8);ctx.fillStyle="#c0956a";ctx.beginPath();ctx.ellipse(-12,0,5,8,0,0,Math.PI*2);ctx.fill();ctx.fillStyle="#a07040";ctx.beginPath();ctx.ellipse(-12,0,3,5,0,0,Math.PI*2);ctx.fill();ctx.beginPath();ctx.ellipse(12,0,5,8,0,0,Math.PI*2);ctx.fill();ctx.fillStyle="#a07040";ctx.beginPath();ctx.ellipse(12,0,3,5,0,0,Math.PI*2);ctx.fill();ctx.restore();}
 
-// БАГ 3 ИСПРАВЛЕН: обновление и отрисовка рипплов разделены на две функции.
-// Мутация состояния больше не происходит внутри функции рисования.
 function updateRipples(ripples,dt){for(let i=ripples.length-1;i>=0;i--){const r=ripples[i];r.life-=dt/500;r.radius+=dt*0.12;if(r.life<=0){ripples.splice(i,1);}}}
 function drawRipples(ctx,ripples){for(const r of ripples){ctx.strokeStyle=`rgba(255,240,100,${r.life*0.8})`;ctx.lineWidth=2;ctx.beginPath();ctx.arc(r.cx,r.cy,r.radius,0,Math.PI*2);ctx.stroke();}ctx.lineWidth=1;}
 
 function drawTargetMarker(ctx,cx,cy,ts){const pulse=0.5+0.5*Math.sin(ts*0.012),sz=8+pulse*3;ctx.strokeStyle=`rgba(255,240,80,${0.5+pulse*0.5})`;ctx.lineWidth=2;ctx.beginPath();ctx.moveTo(cx-sz,cy);ctx.lineTo(cx+sz,cy);ctx.stroke();ctx.beginPath();ctx.moveTo(cx,cy-sz);ctx.lineTo(cx,cy+sz);ctx.stroke();ctx.beginPath();ctx.arc(cx,cy,4,0,Math.PI*2);ctx.fill();}
 
-function triggerDonate(g,setLogs,setDonated,setDonateAnim){const count=g.logs;if(count===0)return;g.logs=0;setLogs(0);g.altar.donated+=count;setDonated(g.altar.donated);setDonateAnim(a=>a+1);g.altar.flare=Math.min(1,g.altar.flare+count*0.35);for(let i=0;i<count;i++){g.donateLogs.push({sx:g.player.x,sy:g.player.y-10,progress:0,delay:i*180,rot:(Math.random()-0.5)*1.2,height:55+Math.random()*40});}}
+function triggerDonate(g,setLogs,setDonated,setDonateAnim){const count=g.logs;g.logs=0;setLogs(0);g.altar.donated+=count;setDonated(g.altar.donated);setDonateAnim(a=>a+1);g.altar.flare=Math.min(1,g.altar.flare+count*0.35);for(let i=0;i<count;i++){g.donateLogs.push({sx:g.player.x,sy:g.player.y-10,progress:0,delay:i*180,rot:(Math.random()-0.5)*1.2,height:55+Math.random()*40});}}
 
 // Твёрдые зоны алтаря в координатах центра персонажа (ноги ниже центра, отсюда сдвиг по y)
 function altarSolids(a){return[{x:a.x,y:a.y+ALTAR_HIT_DY,rx:ALTAR_HIT_RX,ry:ALTAR_HIT_RY},...ALTAR_PROPS[a.level-1].map(o=>({x:a.x+o.x,y:a.y+o.y-16,rx:o.type==="idol"?(o.h>100?28:20):16,ry:13})),...(a.huts||[]).map(hutSolid)];}
@@ -144,7 +146,7 @@ function findHutSpot(g){
 }
 const hutSolid=h=>({x:h.x,y:h.y-16,rx:52,ry:30});
 
-function drawHut(ctx,hut,x,y){
+function drawHut(ctx,hut,x,y,ts){
   ctx.fillStyle="rgba(0,0,0,0.25)";ctx.beginPath();ctx.ellipse(x,y+2,50,11,0,0,Math.PI*2);ctx.fill();
   // сруб из брёвен с торцами по углам
   for(let i=0;i<5;i++){const by=y-10-i*9;ctx.fillStyle=i%2?"#7a4a22":"#8b5a35";ctx.fillRect(x-38,by,76,9);ctx.fillStyle="#4a2a10";ctx.fillRect(x-38,by+8,76,1);
@@ -156,6 +158,19 @@ function drawHut(ctx,hut,x,y){
   ctx.fillStyle="#b8913f";ctx.beginPath();ctx.moveTo(x-52,y-43);ctx.lineTo(x,y-84);ctx.lineTo(x+52,y-43);ctx.fill();
   ctx.strokeStyle="#8f6e2a";ctx.lineWidth=2;for(let i=-40;i<=40;i+=10){ctx.beginPath();ctx.moveTo(x+i*0.25,y-76+Math.abs(i)*0.55);ctx.lineTo(x+i,y-45);ctx.stroke();}ctx.lineWidth=1;
   ctx.fillStyle="#6b4226";ctx.fillRect(x-52,y-46,104,5);
+  const lv=hut.level;
+  if(lv>=2){ // каменное основание, труба с дымком, поленница
+    for(let i=-36;i<=36;i+=12){ctx.fillStyle=i%24?"#8a8a8a":"#a5a5a5";ctx.beginPath();ctx.ellipse(x+i,y,7,4,0,0,Math.PI*2);ctx.fill();}
+    ctx.fillStyle="#7d7d7d";ctx.fillRect(x+22,y-84,12,22);ctx.fillStyle="#5c5c5c";ctx.fillRect(x+20,y-87,16,5);
+    for(let i=0;i<3;i++){const t=(ts*0.0005+i/3)%1;ctx.fillStyle=`rgba(220,220,220,${0.5*(1-t)})`;ctx.beginPath();ctx.arc(x+28+Math.sin(t*5+i)*5,y-90-t*30,4+t*6,0,Math.PI*2);ctx.fill();}
+    for(const[dx,dy]of[[36,-4],[46,-4],[41,-12]]){ctx.fillStyle="#c0956a";ctx.beginPath();ctx.arc(x+dx,y+dy,5,0,Math.PI*2);ctx.fill();ctx.fillStyle="#8b5a35";ctx.beginPath();ctx.arc(x+dx,y+dy,2,0,Math.PI*2);ctx.fill();}
+  }
+  if(lv>=3){ // резной конёк, красные причелины и обережный солнечный диск
+    ctx.strokeStyle="#a8261c";ctx.lineWidth=5;ctx.beginPath();ctx.moveTo(x-52,y-44);ctx.lineTo(x,y-84);ctx.lineTo(x+52,y-44);ctx.stroke();ctx.lineWidth=1;
+    ctx.fillStyle="#5a3518";ctx.fillRect(x-4,y-98,8,16);ctx.fillRect(x-4,y-100,17,8);ctx.fillRect(x-3,y-106,3,7);
+    ctx.fillStyle="#f5c542";ctx.beginPath();ctx.arc(x,y-58,8,0,Math.PI*2);ctx.fill();ctx.strokeStyle="#a8261c";ctx.lineWidth=2;ctx.beginPath();ctx.arc(x,y-58,4,0,Math.PI*2);ctx.stroke();ctx.lineWidth=1;
+  }
+  ctx.font="7px 'Press Start 2P',monospace";ctx.textAlign="center";ctx.fillStyle="rgba(0,0,0,0.65)";ctx.fillRect(x-30,y-128,60,15);ctx.fillStyle="#ffe090";ctx.fillText("УР."+lv+" ×"+lv,x,y-117);ctx.textAlign="left";
 }
 
 function hitTree(tree,particles){tree.health--;tree.chopAnim=10;const fell=tree.health<=0;if(fell){tree.chopped=true;tree.regrowTimer=0;}const n=fell?18:6;for(let i=0;i<n;i++)particles.push({x:tree.x,y:tree.y-20,vx:(Math.random()-0.5)*(fell?7:5),vy:-Math.random()*4-1,life:1,size:5+Math.random()*(fell?11:7),color:["#8b5a35","#2d6a4f","#c0956a"][Math.floor(Math.random()*3)],rot:Math.random()*Math.PI,rotV:(Math.random()-0.5)*0.25});return fell;}
@@ -194,7 +209,7 @@ function updateJack(j,g,ts,dt){
   const t=j.target;if(!t)return false;
   if(Math.hypot(t.x-j.x,t.y-j.y)>JACK_REACH){walkJack(j,t.x,t.y,trees,altar,t,dt);return false;}
   j.facing=j.x<t.x?"right":"left";
-  if(ts-j.lastChop>JACK_COOLDOWN){j.lastChop=ts;j.chopAnim=10;if(hitTree(t,particles)){j.carrying=true;j.target=null;}}
+  if(ts-j.lastChop>JACK_COOLDOWN){j.lastChop=ts;j.chopAnim=10;if(hitTree(t,particles)){j.carrying=true;j.load=j.hut?j.hut.level:1;j.target=null;}}
   return false;
 }
 
@@ -203,6 +218,7 @@ function ForestGame(){
   const [logs,setLogs]=useState(0);
   const [jackCount,setJackCount]=useState(0);
   const [level,setLevel]=useState(1);
+  const [hutLevel,setHutLevel]=useState(0); // 0 — рядом нет избушки
   const [donated,setDonated]=useState(0);
   const [logAnim,setLogAnim]=useState(0);
   const [donateAnim,setDonateAnim]=useState(0);
@@ -230,7 +246,7 @@ function ForestGame(){
       }
       G.current.keys[e.code]=true;
       if(e.code==="KeyB"&&!e.repeat)handleBuy();
-      if(e.code==="KeyU"&&!e.repeat)handleUpgrade();
+      if(e.code==="KeyU"&&!e.repeat){handleUpgrade();handleHutUpgrade();}
     };
     const ku=e=>{
       G.current.keys[e.code]=false;
@@ -247,10 +263,6 @@ function ForestGame(){
   },[]);
   useEffect(()=>{const canvas=canvasRef.current;if(!canvas)return;const getPos=t=>{const rect=canvas.getBoundingClientRect(),sx=canvas.width/rect.width,sy=canvas.height/rect.height,cx=(t.clientX-rect.left)*sx,cy=(t.clientY-rect.top)*sy,g=G.current;return{cx,cy,wx:cx+g.cam.x,wy:cy+g.cam.y};};let finger=null;const onStart=e=>{e.preventDefault();if(e.touches.length>1&&G.current.touch.active)return;finger=e.changedTouches[0].identifier;const p=getPos(e.changedTouches[0]);const g=G.current;g.touch={active:true,...p};g.ripples.push({cx:p.cx,cy:p.cy,radius:4,life:1});};const onMove=e=>{e.preventDefault();const t=Array.from(e.touches).find(t=>t.identifier===finger);if(!t)return;const p=getPos(t);G.current.touch={active:true,...p};};const onEnd=e=>{e.preventDefault();if(Array.from(e.changedTouches).some(t=>t.identifier===finger))G.current.touch.active=false;};canvas.addEventListener("touchstart",onStart,{passive:false});canvas.addEventListener("touchmove",onMove,{passive:false});canvas.addEventListener("touchend",onEnd,{passive:false});canvas.addEventListener("touchcancel",onEnd,{passive:false});return()=>{canvas.removeEventListener("touchstart",onStart);canvas.removeEventListener("touchmove",onMove);canvas.removeEventListener("touchend",onEnd);canvas.removeEventListener("touchcancel",onEnd);};},[]);
 
-  // БАГ 1 ИСПРАВЛЕН: заменён Date.now() на performance.now() — та же временная база,
-  // что и у rAF-таймстампа ts в игровом цикле (~мс с загрузки страницы).
-  // Раньше Date.now() (~1.75×10¹²) и ts (~5000) были несовместимы:
-  // после клика кнопки клавиатурный донат блокировался навсегда.
   const handleBuy=()=>{
     const g=G.current,n=g.jacks.length,price=jackPrice(n);
     if(!g.nearAltar||n>=JACK_MAX||g.altar.donated<price)return;
@@ -266,6 +278,13 @@ function ForestGame(){
     g.altar.level++;setLevel(g.altar.level);g.altar.flare=1;
   };
 
+  const handleHutUpgrade=()=>{
+    const g=G.current,hut=g.nearHut,next=hut&&HUT_LEVELS[hut.level];
+    if(!next||g.logs<next.cost)return;
+    g.logs-=next.cost;setLogs(g.logs);hut.level++;setHutLevel(hut.level);
+    for(let i=0;i<24;i++)g.particles.push({x:hut.x+(Math.random()-0.5)*80,y:hut.y-20-Math.random()*50,vx:(Math.random()-0.5)*5,vy:-Math.random()*4-1,life:1,size:5+Math.random()*8,color:["#f5c542","#c0956a","#b8913f"][i%3],rot:0,rotV:(Math.random()-0.5)*0.3});
+  };
+
   const handleDonate=()=>{
     const g = G.current;
     const now = performance.now();
@@ -277,14 +296,9 @@ function ForestGame(){
 
   useEffect(()=>{
     const canvas=canvasRef.current,ctx=canvas.getContext("2d");
-    ctx.imageSmoothingEnabled=false;
-    // БАГ 5 ИСПРАВЛЕН: lastT=null вместо 0. На первом кадре ts-0 давало ~5000мс,
-    // что после Math.min(...,50) всегда выдавало dt=50мс.
-    // Теперь первый кадр получает корректные 16мс (один кадр при 60fps).
     let lastT=null;
     const doChop=(nearest,ts,g,player,particles,droppedLogs)=>{g.lastChop=ts;nearest.health--;nearest.chopAnim=10;player.chopAnim=10;player.facing=player.x<nearest.x?"right":"left";for(let i=0;i<6;i++)particles.push({x:nearest.x,y:nearest.y-20,vx:(Math.random()-0.5)*5,vy:-Math.random()*4-1,life:1,size:5+Math.random()*7,color:Math.random()>0.5?"#8b5a35":"#2d6a4f",rot:Math.random()*Math.PI,rotV:(Math.random()-0.5)*0.2});if(nearest.health<=0){nearest.chopped=true;nearest.regrowTimer=0;g.logs++;setLogs(g.logs);setLogAnim(a=>a+1);droppedLogs.push({x:nearest.x,y:nearest.y-10,rot:(Math.random()-0.5)*0.8,life:1});for(let i=0;i<14;i++)particles.push({x:nearest.x,y:nearest.y-20,vx:(Math.random()-0.5)*7,vy:-Math.random()*5-2,life:1,size:6+Math.random()*10,color:["#8b5a35","#2d6a4f","#52b788","#c0956a"][Math.floor(Math.random()*4)],rot:Math.random()*Math.PI,rotV:(Math.random()-0.5)*0.3});}};
     const loop=ts=>{
-      // БАГ 5 (продолжение): используем 16мс для первого кадра вместо случайного большого значения
       const dt=lastT===null?16:Math.min(ts-lastT,50);lastT=ts;
       const k=dt/16.67; // 1 при 60fps, 0.5 при 120fps
       const g=G.current;const{player,trees,tiles,particles,droppedLogs,donateLogs,keys,touch,ripples,altar}=g;
@@ -301,8 +315,6 @@ function ForestGame(){
       player.vx=dx*SPEED;player.vy=dy*SPEED;
       let nx=player.x+player.vx*k,ny=player.y+player.vy*k;
       nx=Math.max(20,Math.min(nx,WORLD_W*TILE-20));ny=Math.max(20,Math.min(ny,WORLD_H*TILE-20));
-      // БАГ 2 ИСПРАВЛЕН: добавлена защита от деления на ноль.
-      // При dd===0 выражение 28/dd=Infinity, и координаты игрока становились NaN.
       for(const t of trees){if(t.chopped)continue;const dd=Math.sqrt((nx-t.x)**2+(ny-t.y)**2);if(dd<28&&dd>0.001){const s=28/dd;nx=t.x+(nx-t.x)*s;ny=t.y+(ny-t.y)*s;}}
       [nx,ny]=pushOut(nx,ny,altarSolids(altar));
       player.x=nx;player.y=ny;
@@ -315,6 +327,8 @@ function ForestGame(){
       }
       const adx=player.x-altar.x,ady=player.y-altar.y,altarDist=Math.sqrt(adx*adx+ady*ady),range=ALTAR_LEVELS[altar.level-1].range,nowNearAltar=altarDist<range;
       if(g.nearAltar!==nowNearAltar){g.nearAltar=nowNearAltar;setNearAltar(nowNearAltar);}
+      const nearHut=g.huts.find(h=>Math.hypot(player.x-h.x,player.y-(h.y-16))<HUT_UPGRADE_DIST)||null;
+      if(g.nearHut!==nearHut){g.nearHut=nearHut;setHutLevel(nearHut?nearHut.level:0);}
       let nearest=null,nearD=Infinity;
       for(const t of trees){if(t.chopped||t.grow<1)continue;const dd=Math.sqrt((player.x-t.x)**2+(player.y-t.y)**2);if(dd<CHOP_RANGE&&dd<nearD){nearD=dd;nearest=t;}}
       if(g.nearTree!==!!nearest){g.nearTree=!!nearest;setNearTree(!!nearest);}
@@ -324,23 +338,19 @@ function ForestGame(){
       else if(touch.active&&nearest&&!nowNearAltar&&ts-g.lastChop>CHOP_COOLDOWN){doChop(nearest,ts,g,player,particles,droppedLogs);}
       for(const j of g.jacks){
         if(updateJack(j,g,ts,dt)){
-          j.delivered++;
-          if(j.delivered>=HUT_LOGS&&!j.hut){const spot=findHutSpot(g);if(spot){j.hut={...spot,color:j.shirt[0]};g.huts.push(j.hut);altar.huts=g.huts;for(let i=0;i<24;i++)particles.push({x:spot.x+(Math.random()-0.5)*80,y:spot.y-20-Math.random()*50,vx:(Math.random()-0.5)*5,vy:-Math.random()*4-1,life:1,size:5+Math.random()*8,color:["#c0956a","#b8913f","#8b5a35"][i%3],rot:0,rotV:(Math.random()-0.5)*0.3});}}
-          altar.donated++;setDonated(altar.donated);setDonateAnim(a=>a+1);
-          donateLogs.push({sx:j.x,sy:j.y-10,progress:0,delay:0,rot:(Math.random()-0.5)*1.2,height:55+Math.random()*40});
+          j.delivered+=j.load;
+          if(j.delivered>=HUT_LOGS&&!j.hut){const spot=findHutSpot(g);if(spot){j.hut={...spot,color:j.shirt[0],level:1};g.huts.push(j.hut);altar.huts=g.huts;for(let i=0;i<24;i++)particles.push({x:spot.x+(Math.random()-0.5)*80,y:spot.y-20-Math.random()*50,vx:(Math.random()-0.5)*5,vy:-Math.random()*4-1,life:1,size:5+Math.random()*8,color:["#c0956a","#b8913f","#8b5a35"][i%3],rot:0,rotV:(Math.random()-0.5)*0.3});}}
+          altar.donated+=j.load;setDonated(altar.donated);setDonateAnim(a=>a+1);
+          for(let i=0;i<j.load;i++)donateLogs.push({sx:j.x,sy:j.y-10,progress:0,delay:i*120,rot:(Math.random()-0.5)*1.2,height:55+Math.random()*40});
         }
       }
       altar.flare=Math.max(0,altar.flare-dt*0.0008);
-      for(let i=donateLogs.length-1;i>=0;i--){const dl=donateLogs[i];if(dl.delay>0){dl.delay-=dt;continue;}dl.progress+=dt*0.0012;if(dl.progress>=1){donateLogs.splice(i,1);altar.flare=Math.min(1,altar.flare+0.25);for(let j=0;j<8;j++)particles.push({x:altar.x,y:altar.y-20,vx:(Math.random()-0.5)*6,vy:-Math.random()*5-2,life:1,size:4+Math.random()*6,color:["#ff8800","#ffcc00","#ff4400"][Math.floor(Math.random()*3)],rot:0,rotV:(Math.random()-0.5)*0.3});continue;}}
+      for(let i=donateLogs.length-1;i>=0;i--){const dl=donateLogs[i];if(dl.delay>0){dl.delay-=dt;continue;}dl.progress+=dt*0.0012;if(dl.progress>=1){donateLogs.splice(i,1);altar.flare=Math.min(1,altar.flare+0.25);for(let j=0;j<8;j++)particles.push({x:altar.x,y:altar.y-20,vx:(Math.random()-0.5)*6,vy:-Math.random()*5-2,life:1,size:4+Math.random()*6,color:["#ff8800","#ffcc00","#ff4400"][Math.floor(Math.random()*3)],rot:0,rotV:(Math.random()-0.5)*0.3});}}
       if(player.chopAnim>0)player.chopAnim-=dt*0.06;
       for(const t of trees)if(t.chopAnim>0)t.chopAnim-=dt*0.06;
       for(let i=particles.length-1;i>=0;i--){const p=particles[i];p.x+=p.vx*k;p.y+=p.vy*k;p.vy+=0.18*k;p.rot+=p.rotV*k;p.life-=dt/700;if(p.life<=0)particles.splice(i,1);}
       for(let i=droppedLogs.length-1;i>=0;i--){droppedLogs[i].life-=dt/1200;if(droppedLogs[i].life<=0)droppedLogs.splice(i,1);}
-      // БАГ 3 (продолжение): обновление рипплов теперь в фазе обновления, а не рисования
       updateRipples(ripples,dt);
-      // БАГ 4 ИСПРАВЛЕН: камера теперь не зависит от частоты кадров.
-      // Старый коэффициент 0.1 давал разную скорость при 30fps и 60fps.
-      // Новая формула нормирует lerp к целевым 16.67мс (60fps).
       const camLerp=g.camReady?1-Math.pow(0.9,k):1;g.camReady=true;
       g.cam.x+=(player.x-W/2-g.cam.x)*camLerp;g.cam.y+=(player.y-H/2-g.cam.y)*camLerp;
       const clampCam=(v,world,view)=>view>=world?(world-view)/2:Math.max(0,Math.min(v,world-view));
@@ -352,12 +362,11 @@ function ForestGame(){
       if(nowNearAltar){const pulse=0.3+0.2*Math.sin(ts*0.004);ctx.strokeStyle=`rgba(255,160,0,${pulse})`;ctx.lineWidth=2;ctx.setLineDash([6,6]);ctx.beginPath();ctx.arc(altar.x-camX,altar.y-camY,range,0,Math.PI*2);ctx.stroke();ctx.setLineDash([]);ctx.lineWidth=1;}
       drawSacredGround(ctx,altar.x-camX,altar.y-camY,altar.level,ts);
       const renderList=[...trees.map(t=>({k:"tree",t,y:t.y})),{k:"altar",y:altar.y+10},...ALTAR_PROPS[altar.level-1].map(o=>({k:"prop",o,y:altar.y+o.y-8})),{k:"player",y:player.y},...g.huts.map(h=>({k:"hut",h,y:h.y-8})),...g.jacks.map(j=>({k:"jack",j,y:j.y}))].sort((a,b)=>a.y-b.y);
-      for(const ro of renderList){if(ro.k==="tree"){const t=ro.t,sx=t.x-camX,sy=t.y-camY;if(sx>-120&&sx<W+120&&sy>-180&&sy<H+60)drawTree(ctx,t,camX,camY);}else if(ro.k==="altar"){drawAltar(ctx,altar,camX,camY,ts);}else if(ro.k==="prop"){drawProp(ctx,ro.o,altar.x+ro.o.x-camX,altar.y+ro.o.y-camY,ts);}else if(ro.k==="hut"){drawHut(ctx,ro.h,ro.h.x-camX,ro.h.y-camY);}else if(ro.k==="jack"){const j=ro.j;drawPlayer(ctx,j.x-camX,j.y-camY,j);if(j.carrying)drawLog(ctx,j.x-camX,j.y-camY-36,0);}else{player.rank=altar.level;drawPlayer(ctx,player.x-camX,player.y-camY,player);}}
+      for(const ro of renderList){if(ro.k==="tree"){const t=ro.t,sx=t.x-camX,sy=t.y-camY;if(sx>-120&&sx<W+120&&sy>-180&&sy<H+60)drawTree(ctx,t,camX,camY);}else if(ro.k==="altar"){drawAltar(ctx,altar,camX,camY,ts);}else if(ro.k==="prop"){drawProp(ctx,ro.o,altar.x+ro.o.x-camX,altar.y+ro.o.y-camY,ts);}else if(ro.k==="hut"){drawHut(ctx,ro.h,ro.h.x-camX,ro.h.y-camY,ts);}else if(ro.k==="jack"){const j=ro.j;drawPlayer(ctx,j.x-camX,j.y-camY,j);if(j.carrying)for(let i=0;i<j.load;i++)drawLog(ctx,j.x-camX,j.y-camY-36-i*9,0);}else{player.rank=altar.level;drawPlayer(ctx,player.x-camX,player.y-camY,player);}}
       for(const dl of droppedLogs){const t=1-dl.life,x=dl.x-camX+t*80,y=dl.y-camY-Math.sin(t*Math.PI)*50;ctx.globalAlpha=dl.life;const sc=0.5+dl.life*0.5;ctx.save();ctx.translate(x,y);ctx.scale(sc,sc);drawLog(ctx,0,0,dl.rot);ctx.restore();ctx.globalAlpha=1;}
       for(const dl of donateLogs){if(dl.delay>0)continue;const t=dl.progress,lx=dl.sx+(altar.x-dl.sx)*t,ly=(dl.sy+(altar.y-24-dl.sy)*t)-Math.sin(t*Math.PI)*dl.height,alpha=t>0.75?(1-t)*4:1;ctx.globalAlpha=Math.max(0,alpha);const sc=0.55+0.1*(1-t);ctx.save();ctx.translate(lx-camX,ly-camY);ctx.scale(sc,sc);drawLog(ctx,0,0,dl.rot+t*3);ctx.restore();ctx.globalAlpha=1;}
       for(const p of particles){ctx.save();ctx.globalAlpha=p.life*0.85;ctx.translate(p.x-camX,p.y-camY);ctx.rotate(p.rot);ctx.fillStyle=p.color;ctx.fillRect(-p.size/2,-p.size/2,p.size,p.size);ctx.restore();}ctx.globalAlpha=1;
       if(nearest&&!nearest.chopped){const pulse=0.55+0.45*Math.sin(ts*0.005);ctx.strokeStyle=`rgba(255,240,80,${pulse})`;ctx.lineWidth=2.5;ctx.setLineDash([6,5]);ctx.beginPath();ctx.arc(nearest.x-camX,nearest.y-camY,38,0,Math.PI*2);ctx.stroke();ctx.setLineDash([]);ctx.lineWidth=1;}
-      // БАГ 3 (продолжение): drawRipples теперь только рисует, без dt и мутаций
       drawRipples(ctx,ripples);
       animRef.current=requestAnimationFrame(loop);
     };
@@ -383,6 +392,7 @@ function ForestGame(){
       {nearAltar&&logs===0&&(<div style={{position:"absolute",bottom:72,left:"50%",transform:"translateX(-50%)",background:"rgba(0,0,0,0.65)",border:"2px solid rgba(255,160,0,0.3)",borderRadius:8,padding:"10px 18px",color:"rgba(255,200,100,0.6)",fontSize:8,whiteSpace:"nowrap"}}>🔥 Алтарь рядом — нет бревен</div>)}
       {nearAltar&&(<button onClick={e=>{e.currentTarget.blur();handleBuy();}} disabled={jackCount>=JACK_MAX||donated<jackPrice(jackCount)} style={{position:"absolute",bottom:122,left:"50%",transform:"translateX(-50%)",background:"#3a2410",border:"3px solid #c0956a",borderRadius:10,padding:"10px 16px",color:"#f5d89a",fontSize:8,fontFamily:"'Press Start 2P',monospace",whiteSpace:"nowrap",cursor:"pointer",opacity:jackCount>=JACK_MAX||donated<jackPrice(jackCount)?0.5:1}}>{jackCount>=JACK_MAX?`🪓 Лесорубы: ${JACK_MAX}/${JACK_MAX}`:`🪓 Лесоруб за ${jackPrice(jackCount)} 🪵 (${jackCount}/${JACK_MAX})${isMobile?"":" · B"}`}</button>)}
       {nearAltar&&(()=>{const next=ALTAR_LEVELS[level],off=!next||donated<next.cost;return(<button onClick={e=>{e.currentTarget.blur();handleUpgrade();}} disabled={off} style={{position:"absolute",bottom:170,left:"50%",transform:"translateX(-50%)",background:"#2b1a2e",border:"3px solid #b07cc6",borderRadius:10,padding:"10px 16px",color:"#f0ddf5",fontSize:8,fontFamily:"'Press Start 2P',monospace",whiteSpace:"nowrap",cursor:"pointer",opacity:off?0.5:1}}>{next?`🗿 ${next.name} за ${next.cost} 🪵${isMobile?"":" · U"}`:"🗿 Капище: высший уровень"}</button>);})()}
+      {hutLevel>0&&(()=>{const next=HUT_LEVELS[hutLevel],off=!next||logs<next.cost;return(<button onClick={e=>{e.currentTarget.blur();handleHutUpgrade();}} disabled={off} style={{position:"absolute",bottom:72,left:"50%",transform:"translateX(-50%)",background:"#3a2410",border:"3px solid #f5c542",borderRadius:10,padding:"10px 16px",color:"#ffe7b0",fontSize:8,fontFamily:"'Press Start 2P',monospace",whiteSpace:"nowrap",cursor:"pointer",opacity:off?0.55:1}}>{next?`🏠 Изба ур.${hutLevel+1} за ${next.cost} из рюкзака${isMobile?"":" · U"}`:"🏠 Изба: высший уровень"}</button>);})()}
       <HintBar isMobile={isMobile} nearTree={nearTree} nearAltar={nearAltar} logs={logs}/>
     </div>
   );
