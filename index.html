@@ -213,6 +213,93 @@ function updateJack(j,g,ts,dt){
   return false;
 }
 
+function makeJack(altar,n){return{x:altar.x-60+n*30,y:altar.y+60,vx:0,vy:0,facing:"down",walkFrame:0,walkTimer:0,chopAnim:0,lastChop:0,target:null,carrying:false,delivered:0,hut:null,shirt:JACK_SHIRTS[n%JACK_SHIRTS.length]};}
+
+// Сохранение в браузере игрока. Если формат данных изменится несовместимо, смените SAVE_KEY
+const SAVE_KEY="forest_game_save_v1",SAVE_EVERY_MS=3000;
+function saveGame(g){
+  const data={logs:g.logs,donated:g.altar.donated,level:g.altar.level,player:[g.player.x,g.player.y],
+    trees:g.trees.map(t=>t.chopped?[0,t.regrowTimer]:[t.health]),
+    jacks:g.jacks.map(j=>({x:j.x,y:j.y,delivered:j.delivered,load:j.carrying?j.load:0,hut:j.hut}))};
+  try{localStorage.setItem(SAVE_KEY,JSON.stringify(data));}catch(e){} // хранилище может быть недоступно
+}
+// Восстанавливает прогресс в g. Повреждённое сохранение игнорируется: игра начнётся заново
+function loadGame(g){
+  try{return applySave(g,JSON.parse(localStorage.getItem(SAVE_KEY)));}catch(e){return false;}
+}
+function applySave(g,d){
+  try{
+    if(!d)return false;
+    const num=v=>{if(!Number.isFinite(v))throw new Error("bad save");return v;};
+    const logs=num(d.logs),donated=num(d.donated),level=Math.min(Math.max(num(d.level),1),ALTAR_LEVELS.length),px=num(d.player[0]),py=num(d.player[1]);
+    const jacks=d.jacks.slice(0,JACK_MAX).map((v,n)=>{const j=makeJack(g.altar,n);j.x=num(v.x);j.y=num(v.y);j.delivered=num(v.delivered);if(v.load){j.carrying=true;j.load=num(v.load);}
+      if(v.hut)j.hut={x:num(v.hut.x),y:num(v.hut.y),color:j.shirt[0],level:Math.min(Math.max(num(v.hut.level),1),HUT_LEVELS.length)};return j;});
+    const trees=g.trees.map((t,i)=>{const v=d.trees[i];if(!v)return t;return v[0]?{...t,health:num(v[0])}:{...t,chopped:true,health:0,regrowTimer:num(v[1])};});
+    g.logs=logs;g.altar.donated=donated;g.altar.level=level;g.player.x=px;g.player.y=py;g.jacks=jacks;g.huts=jacks.filter(j=>j.hut).map(j=>j.hut);g.altar.huts=g.huts;g.trees=trees;
+    return true;
+  }catch(e){return false;}
+}
+
+// Код сохранения: только важное, упакованное по битам в буквы и цифры (без похожих O/0, I/L/1).
+// Деревья и положение персонажей в код не входят
+const CODE_CHARS="0123456789ABCDEFGHJKMNPQRSTVWXYZ",CODE_VERSION=1,HUT_GRID=8;
+const checksum=bits=>{let h=2166136261;for(const b of bits)h=Math.imul(h^b.charCodeAt(0),16777619)>>>0;return(h%1024).toString(2).padStart(10,"0");};
+function encodeSave(g){
+  let bits="";const put=(v,n)=>{bits+=v.toString(2).padStart(n,"0").slice(-n);};
+  const putNum=v=>{do{const low=v%16;v=Math.floor(v/16);put(v?1:0,1);put(low,4);}while(v);}; // маленькие числа занимают меньше места
+  put(CODE_VERSION,3);putNum(g.logs);putNum(g.altar.donated);put(g.altar.level-1,2);put(g.jacks.length,3);
+  for(const j of g.jacks){
+    put(j.hut?1:0,1);
+    if(j.hut){put(j.hut.level-1,2);put(Math.round(j.hut.x/HUT_GRID),9);put(Math.round(j.hut.y/HUT_GRID),9);}
+    else put(Math.min(j.delivered,15),4);
+  }
+  while((bits.length+10)%5)bits+="0";
+  bits+=checksum(bits);
+  return bits.match(/.{5}/g).map(c=>CODE_CHARS[parseInt(c,2)]).join("").match(/.{1,4}/g).join("-");
+}
+// Возвращает данные для applySave или null, если в коде ошибка
+function decodeSave(code){
+  const chars=code.toUpperCase().replace(/[\s-]/g,"").replace(/O/g,"0").replace(/[IL]/g,"1");
+  if(chars.length<4||chars.length>60||[...chars].some(c=>!CODE_CHARS.includes(c)))return null;
+  const all=[...chars].map(c=>CODE_CHARS.indexOf(c).toString(2).padStart(5,"0")).join(""),bits=all.slice(0,-10);
+  if(checksum(bits)!==all.slice(-10))return null;
+  let pos=0;const take=n=>{if(pos+n>bits.length)throw new Error("short code");pos+=n;return parseInt(bits.slice(pos-n,pos),2);};
+  const takeNum=()=>{let v=0,m=1,more;do{more=take(1);v+=take(4)*m;m*=16;}while(more);return v;};
+  try{
+    if(take(3)!==CODE_VERSION)return null;
+    const logs=takeNum(),donated=takeNum(),level=take(2)+1,count=take(3),altar={x:ALTAR_X,y:ALTAR_Y};
+    const jacks=Array.from({length:Math.min(count,JACK_MAX)},(_,n)=>{
+      const{x,y}=makeJack(altar,n);
+      if(!take(1))return{x,y,delivered:take(4),load:0,hut:null};
+      const lv=take(2)+1;return{x,y,delivered:HUT_LOGS,load:0,hut:{level:lv,x:take(9)*HUT_GRID,y:take(9)*HUT_GRID}};
+    });
+    return{logs,donated,level,player:[(WORLD_W/2)*TILE,(WORLD_H/2)*TILE],trees:[],jacks};
+  }catch(e){return null;}
+}
+
+function SaveDialog({code,onLoad,onClose}){
+  const[input,setInput]=useState("");const[note,setNote]=useState("");const codeRef=useRef(null);
+  const copy=async()=>{
+    try{await navigator.clipboard.writeText(code);setNote("Скопировано");}
+    catch(e){codeRef.current.select();setNote(document.execCommand("copy")?"Скопировано":"Выделите код и скопируйте вручную");}
+  };
+  const load=()=>{const error=onLoad(input);if(error)setNote(error);};
+  const field={width:"100%",fontFamily:"monospace",fontSize:16,padding:8,borderRadius:6,border:"2px solid #7a4a1e",background:"#1a1208",color:"#f5d89a",textAlign:"center",userSelect:"text",WebkitUserSelect:"text"};
+  const button={width:"100%",marginTop:8,padding:10,borderRadius:8,border:"2px solid #c0956a",background:"#3a2410",color:"#f5d89a",fontFamily:"'Press Start 2P',monospace",fontSize:8,cursor:"pointer"};
+  return(<div style={{position:"absolute",inset:0,background:"rgba(0,0,0,0.7)",display:"flex",overflowY:"auto",padding:16,zIndex:10}}>
+    <div style={{margin:"auto",width:"100%",maxWidth:340,background:"#20140a",border:"3px solid #7a4a1e",borderRadius:12,padding:16,color:"#f5d89a",fontSize:8,lineHeight:1.6}}>
+      <div style={{marginBottom:8}}>💾 Ваш код</div>
+      <textarea ref={codeRef} readOnly rows={2} value={code} onFocus={e=>e.target.select()} style={{...field,resize:"none"}}/>
+      <button onClick={copy} style={button}>Копировать</button>
+      <div style={{margin:"16px 0 8px"}}>Ввести код</div>
+      <input value={input} onChange={e=>{setInput(e.target.value);setNote("");}} autoCapitalize="characters" autoCorrect="off" spellCheck={false} style={field}/>
+      <button onClick={load} style={button}>Загрузить</button>
+      <div style={{minHeight:16,marginTop:8,textAlign:"center",color:"#ffe090"}}>{note}</div>
+      <button onClick={onClose} style={button}>Закрыть</button>
+    </div>
+  </div>);
+}
+
 function ForestGame(){
   const canvasRef=useRef(null);
   const [logs,setLogs]=useState(0);
@@ -238,6 +325,7 @@ function ForestGame(){
   useEffect(()=>{const resize=()=>{const c=canvasRef.current;if(!c)return;c.width=window.innerWidth;c.height=window.innerHeight;};resize();window.addEventListener("resize",resize);return()=>window.removeEventListener("resize",resize);},[]);
   useEffect(()=>{
     const kd=e=>{
+      if(e.target.tagName==="INPUT"||e.target.tagName==="TEXTAREA")return; // печатают код
       if(e.ctrlKey||e.metaKey||e.altKey)return; // не перехватываем Ctrl+W, Ctrl+S и т.п.
       // БЛОКИРУЕМ ВСЕ КЛАВИШИ УПРАВЛЕНИЯ, ЧТОБЫ НЕ ПРОИСХОДИЛА ПРОКРУТКА/ВВОД
       const controlKeys = ["Space","ArrowUp","ArrowDown","ArrowLeft","ArrowRight","KeyW","KeyA","KeyS","KeyD","KeyE","KeyB","KeyU"];
@@ -263,11 +351,41 @@ function ForestGame(){
   },[]);
   useEffect(()=>{const canvas=canvasRef.current;if(!canvas)return;const getPos=t=>{const rect=canvas.getBoundingClientRect(),sx=canvas.width/rect.width,sy=canvas.height/rect.height,cx=(t.clientX-rect.left)*sx,cy=(t.clientY-rect.top)*sy,g=G.current;return{cx,cy,wx:cx+g.cam.x,wy:cy+g.cam.y};};let finger=null;const onStart=e=>{e.preventDefault();if(e.touches.length>1&&G.current.touch.active)return;finger=e.changedTouches[0].identifier;const p=getPos(e.changedTouches[0]);const g=G.current;g.touch={active:true,...p};g.ripples.push({cx:p.cx,cy:p.cy,radius:4,life:1});};const onMove=e=>{e.preventDefault();const t=Array.from(e.touches).find(t=>t.identifier===finger);if(!t)return;const p=getPos(t);G.current.touch={active:true,...p};};const onEnd=e=>{e.preventDefault();if(Array.from(e.changedTouches).some(t=>t.identifier===finger))G.current.touch.active=false;};canvas.addEventListener("touchstart",onStart,{passive:false});canvas.addEventListener("touchmove",onMove,{passive:false});canvas.addEventListener("touchend",onEnd,{passive:false});canvas.addEventListener("touchcancel",onEnd,{passive:false});return()=>{canvas.removeEventListener("touchstart",onStart);canvas.removeEventListener("touchmove",onMove);canvas.removeEventListener("touchend",onEnd);canvas.removeEventListener("touchcancel",onEnd);};},[]);
 
+  // загрузка при входе и автосохранение: по таймеру и при уходе со страницы
+  const resetting=useRef(false);
+  const [saveCode,setSaveCode]=useState(null); // не null — окно кода открыто
+  useEffect(()=>{
+    const g=G.current;
+    if(loadGame(g)){setLogs(g.logs);setDonated(g.altar.donated);setLevel(g.altar.level);setJackCount(g.jacks.length);}
+    const save=()=>{if(!resetting.current)saveGame(G.current);};
+    const timer=setInterval(save,SAVE_EVERY_MS);
+    window.addEventListener("pagehide",save);document.addEventListener("visibilitychange",save);
+    return()=>{clearInterval(timer);window.removeEventListener("pagehide",save);document.removeEventListener("visibilitychange",save);};
+  },[]);
+  const handleReset=()=>{
+    if(!window.confirm("Начать заново? Весь прогресс будет удалён."))return;
+    resetting.current=true;
+    try{localStorage.removeItem(SAVE_KEY);}catch(e){}
+    window.location.reload();
+  };
+
+  // Возвращает текст ошибки или null, если всё получилось
+  const handleLoadCode=code=>{
+    const data=decodeSave(code),g=G.current;
+    if(!data)return"Код не подходит. Проверьте, нет ли опечатки";
+    if(!window.confirm("Заменить текущий прогресс прогрессом из кода?"))return null;
+    g.trees=buildTrees(mulberry32(99));
+    if(!applySave(g,data))return"Не удалось загрузить код";
+    g.particles.length=g.droppedLogs.length=g.donateLogs.length=0;g.camReady=false;g.nearHut=null;
+    setLogs(g.logs);setDonated(g.altar.donated);setLevel(g.altar.level);setJackCount(g.jacks.length);setHutLevel(0);
+    saveGame(g);setSaveCode(null);return null;
+  };
+
   const handleBuy=()=>{
     const g=G.current,n=g.jacks.length,price=jackPrice(n);
     if(!g.nearAltar||n>=JACK_MAX||g.altar.donated<price)return;
     g.altar.donated-=price;setDonated(g.altar.donated);
-    g.jacks.push({x:g.altar.x-60+n*30,y:g.altar.y+60,vx:0,vy:0,facing:"down",walkFrame:0,walkTimer:0,chopAnim:0,lastChop:0,target:null,carrying:false,delivered:0,hut:null,shirt:JACK_SHIRTS[n%JACK_SHIRTS.length]});
+    g.jacks.push(makeJack(g.altar,n));
     setJackCount(g.jacks.length);
   };
 
@@ -393,7 +511,10 @@ function ForestGame(){
       {nearAltar&&(<button onClick={e=>{e.currentTarget.blur();handleBuy();}} disabled={jackCount>=JACK_MAX||donated<jackPrice(jackCount)} style={{position:"absolute",bottom:122,left:"50%",transform:"translateX(-50%)",background:"#3a2410",border:"3px solid #c0956a",borderRadius:10,padding:"10px 16px",color:"#f5d89a",fontSize:8,fontFamily:"'Press Start 2P',monospace",whiteSpace:"nowrap",cursor:"pointer",opacity:jackCount>=JACK_MAX||donated<jackPrice(jackCount)?0.5:1}}>{jackCount>=JACK_MAX?`🪓 Лесорубы: ${JACK_MAX}/${JACK_MAX}`:`🪓 Лесоруб за ${jackPrice(jackCount)} 🪵 (${jackCount}/${JACK_MAX})${isMobile?"":" · B"}`}</button>)}
       {nearAltar&&(()=>{const next=ALTAR_LEVELS[level],off=!next||donated<next.cost;return(<button onClick={e=>{e.currentTarget.blur();handleUpgrade();}} disabled={off} style={{position:"absolute",bottom:170,left:"50%",transform:"translateX(-50%)",background:"#2b1a2e",border:"3px solid #b07cc6",borderRadius:10,padding:"10px 16px",color:"#f0ddf5",fontSize:8,fontFamily:"'Press Start 2P',monospace",whiteSpace:"nowrap",cursor:"pointer",opacity:off?0.5:1}}>{next?`🗿 ${next.name} за ${next.cost} 🪵${isMobile?"":" · U"}`:"🗿 Капище: высший уровень"}</button>);})()}
       {hutLevel>0&&(()=>{const next=HUT_LEVELS[hutLevel],off=!next||logs<next.cost;return(<button onClick={e=>{e.currentTarget.blur();handleHutUpgrade();}} disabled={off} style={{position:"absolute",bottom:72,left:"50%",transform:"translateX(-50%)",background:"#3a2410",border:"3px solid #f5c542",borderRadius:10,padding:"10px 16px",color:"#ffe7b0",fontSize:8,fontFamily:"'Press Start 2P',monospace",whiteSpace:"nowrap",cursor:"pointer",opacity:off?0.55:1}}>{next?`🏠 Изба ур.${hutLevel+1} за ${next.cost} из рюкзака${isMobile?"":" · U"}`:"🏠 Изба: высший уровень"}</button>);})()}
+      <button onClick={e=>{e.currentTarget.blur();handleReset();}} title="Начать заново" aria-label="Начать заново" style={{position:"absolute",top:16,left:"50%",transform:"translateX(-50%)",width:36,height:36,background:"rgba(0,0,0,0.6)",border:"2px solid rgba(255,255,255,0.2)",borderRadius:8,color:"rgba(255,255,255,0.7)",fontSize:18,cursor:"pointer"}}>↺</button>
+      <button onClick={e=>{e.currentTarget.blur();G.current.keys={};setSaveCode(encodeSave(G.current));}} title="Код сохранения" aria-label="Код сохранения" style={{position:"absolute",top:58,left:"50%",transform:"translateX(-50%)",width:36,height:36,background:"rgba(0,0,0,0.6)",border:"2px solid rgba(255,255,255,0.2)",borderRadius:8,fontSize:16,cursor:"pointer"}}>💾</button>
       <HintBar isMobile={isMobile} nearTree={nearTree} nearAltar={nearAltar} logs={logs}/>
+      {saveCode!==null&&<SaveDialog code={saveCode} onLoad={handleLoadCode} onClose={()=>setSaveCode(null)}/>}
     </div>
   );
 }
