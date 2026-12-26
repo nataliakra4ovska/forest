@@ -39,6 +39,9 @@ const HUT_LOGS=10,HUT_ALTAR_DIST=380,HUT_TREE_DIST=110,HUT_HUT_DIST=170,HUT_CHAR
 // cost — цена перехода на этот уровень в брёвнах из рюкзака героя
 const HUT_LEVELS=[{cost:0},{cost:5},{cost:10}];
 const HUT_UPGRADE_DIST=90;
+// Обход алтаря: по часовой — награда по уровню капища, против часовой — жертва всех лесорубов.
+// RING_GAP — насколько далеко от камней ещё считается «вплотную»
+const LAP_REWARD=[1,5,10],SACRIFICE_REWARD=100,RING_GAP=32;
 const ALTAR_TX=10,ALTAR_TY=8;
 const ALTAR_X=ALTAR_TX*TILE+TILE/2,ALTAR_Y=ALTAR_TY*TILE+TILE/2;
 
@@ -170,16 +173,16 @@ function drawHut(ctx,hut,x,y,ts){
     ctx.fillStyle="#5a3518";ctx.fillRect(x-4,y-98,8,16);ctx.fillRect(x-4,y-100,17,8);ctx.fillRect(x-3,y-106,3,7);
     ctx.fillStyle="#f5c542";ctx.beginPath();ctx.arc(x,y-58,8,0,Math.PI*2);ctx.fill();ctx.strokeStyle="#a8261c";ctx.lineWidth=2;ctx.beginPath();ctx.arc(x,y-58,4,0,Math.PI*2);ctx.stroke();ctx.lineWidth=1;
   }
-  ctx.font="7px 'Press Start 2P',monospace";ctx.textAlign="center";ctx.fillStyle="rgba(0,0,0,0.65)";ctx.fillRect(x-30,y-128,60,15);ctx.fillStyle="#ffe090";ctx.fillText("УР."+lv+" ×"+lv,x,y-117);ctx.textAlign="left";
+  ctx.font="7px 'Press Start 2P',monospace";ctx.textAlign="center";ctx.fillStyle="rgba(0,0,0,0.65)";ctx.fillRect(x-30,y-128,60,15);ctx.fillStyle="#ffe090";ctx.fillText("УР."+lv+" ×"+lv,x,y-117);if(hut.occupied){ctx.font="14px sans-serif";ctx.fillText("💤",x-30,y-92-Math.sin(ts*0.003)*3);}ctx.textAlign="left";
 }
 
 function hitTree(tree,particles){tree.health--;tree.chopAnim=10;const fell=tree.health<=0;if(fell){tree.chopped=true;tree.regrowTimer=0;}const n=fell?18:6;for(let i=0;i<n;i++)particles.push({x:tree.x,y:tree.y-20,vx:(Math.random()-0.5)*(fell?7:5),vy:-Math.random()*4-1,life:1,size:5+Math.random()*(fell?11:7),color:["#8b5a35","#2d6a4f","#c0956a"][Math.floor(Math.random()*3)],rot:Math.random()*Math.PI,rotV:(Math.random()-0.5)*0.25});return fell;}
 
 // Шаг лесоруба к точке с обходом деревьев и алтаря
-function walkJack(j,tx,ty,trees,altar,target,dt){
+function walkJack(j,tx,ty,trees,altar,target,dt,home){
   const k=dt/16.67,dist=Math.hypot(tx-j.x,ty-j.y)||1;let dx=(tx-j.x)/dist,dy=(ty-j.y)/dist;
   const obstacles=trees.filter(t=>!t.chopped&&t!==target).map(t=>({x:t.x,y:t.y,r:46}));
-  const solids=altarSolids(altar);for(const o of solids.slice(target?0:1))obstacles.push({x:o.x,y:o.y,r:o.rx+20});
+  const solids=altarSolids(altar);for(const o of solids.slice(target?0:1))if(!(home&&o.x===home.x&&o.y===home.y-16))obstacles.push({x:o.x,y:o.y,r:o.rx+20});
   for(const o of obstacles){const ox=o.x-j.x,oy=o.y-j.y,od=Math.hypot(ox,oy);if(od>o.r||od<0.001||od>dist||ox*dx+oy*dy<=0)continue;
     const side=(dx*oy-dy*ox)>0?-1:1,w=1.6*(1-od/o.r)+0.4;const px=-oy/od*side,py=ox/od*side;dx+=px*w;dy+=py*w;}
   const len=Math.hypot(dx,dy)||1;dx/=len;dy/=len;
@@ -191,6 +194,29 @@ function walkJack(j,tx,ty,trees,altar,target,dt){
   j.walkTimer+=dt;if(j.walkTimer>75){j.walkFrame++;j.walkTimer-=75;}
 }
 
+// Деревьев не осталось: домой в избушку, а без избушки — ждать у алтаря
+function restJack(j,g,dt){
+  const{trees,altar}=g,hut=j.hut;let tx,ty;
+  if(hut){
+    tx=hut.x;ty=hut.y+20; // порог
+    if(j.y<hut.y&&Math.abs(j.x-hut.x)<64){tx=hut.x+(j.x<hut.x?-72:72);ty=hut.y+14;} // из-за избы сначала обходим сбоку
+  }else{tx=altar.x+(g.jacks.indexOf(j)-2)*34;ty=altar.y+100;}
+  if(Math.hypot(tx-j.x,ty-j.y)>6){walkJack(j,tx,ty,trees,altar,hut||altar,dt,hut);return;}
+  j.facing="down";if(hut){j.inside=true;hut.occupied=true;}
+}
+
+// Следит за обходом алтаря. Возвращает 1 за полный круг по часовой, -1 против часовой, иначе 0.
+// Отход от алтаря сбрасывает круг, шаги назад вычитаются
+function trackLap(lap,player,altar){
+  const dx=player.x-altar.x,dy=player.y-altar.y-ALTAR_HIT_DY;
+  if(Math.hypot(dx/(ALTAR_HIT_RX+RING_GAP),dy/(ALTAR_HIT_RY+RING_GAP))>1){lap.angle=null;lap.sum=0;return 0;}
+  const angle=Math.atan2(dy/ALTAR_HIT_RY,dx/ALTAR_HIT_RX); // на экране рост угла = по часовой
+  if(lap.angle!==null){let d=angle-lap.angle;if(d>Math.PI)d-=Math.PI*2;if(d<-Math.PI)d+=Math.PI*2;lap.sum+=d;}
+  lap.angle=angle;
+  if(Math.abs(lap.sum)<Math.PI*2-0.001)return 0;
+  const dir=Math.sign(lap.sum);lap.sum-=dir*Math.PI*2;return dir;
+}
+
 // Возвращает true, когда лесоруб донёс бревно до алтаря
 function updateJack(j,g,ts,dt){
   const{trees,altar,particles,jacks}=g;
@@ -200,6 +226,8 @@ function updateJack(j,g,ts,dt){
     walkJack(j,altar.x,altar.y,trees,altar,null,dt);
     return false;
   }
+  if(trees.every(t=>t.chopped)){j.target=null;if(!j.inside)restJack(j,g,dt);return false;}
+  if(j.inside){j.inside=false;j.hut.occupied=false;}
   const free=t=>!t.chopped&&!(t.grow<1);
   if(!j.target||!free(j.target)){
     const taken=new Set(jacks.filter(o=>o!==j).map(o=>o.target));
@@ -220,7 +248,7 @@ const SAVE_KEY="forest_game_save_v1",SAVE_EVERY_MS=3000;
 function saveGame(g){
   const data={logs:g.logs,donated:g.altar.donated,level:g.altar.level,player:[g.player.x,g.player.y],
     trees:g.trees.map(t=>t.chopped?[0,t.regrowTimer]:[t.health]),
-    jacks:g.jacks.map(j=>({x:j.x,y:j.y,delivered:j.delivered,load:j.carrying?j.load:0,hut:j.hut}))};
+    jacks:g.jacks.map(j=>({x:j.x,y:j.y,delivered:j.delivered,load:j.carrying?j.load:0,hut:j.hut})),vacant:g.vacant};
   try{localStorage.setItem(SAVE_KEY,JSON.stringify(data));}catch(e){} // хранилище может быть недоступно
 }
 // Восстанавливает прогресс в g. Повреждённое сохранение игнорируется: игра начнётся заново
@@ -234,15 +262,16 @@ function applySave(g,d){
     const logs=num(d.logs),donated=num(d.donated),level=Math.min(Math.max(num(d.level),1),ALTAR_LEVELS.length),px=num(d.player[0]),py=num(d.player[1]);
     const jacks=d.jacks.slice(0,JACK_MAX).map((v,n)=>{const j=makeJack(g.altar,n);j.x=num(v.x);j.y=num(v.y);j.delivered=num(v.delivered);if(v.load){j.carrying=true;j.load=num(v.load);}
       if(v.hut)j.hut={x:num(v.hut.x),y:num(v.hut.y),color:j.shirt[0],level:Math.min(Math.max(num(v.hut.level),1),HUT_LEVELS.length)};return j;});
+    const vacant=[];(d.vacant||[]).slice(0,JACK_MAX).forEach((h,n)=>{if(h&&n>=jacks.length)vacant[n]={x:num(h.x),y:num(h.y),color:JACK_SHIRTS[n][0],level:Math.min(Math.max(num(h.level),1),HUT_LEVELS.length)};});
     const trees=g.trees.map((t,i)=>{const v=d.trees[i];if(!v)return t;return v[0]?{...t,health:num(v[0])}:{...t,chopped:true,health:0,regrowTimer:num(v[1])};});
-    g.logs=logs;g.altar.donated=donated;g.altar.level=level;g.player.x=px;g.player.y=py;g.jacks=jacks;g.huts=jacks.filter(j=>j.hut).map(j=>j.hut);g.altar.huts=g.huts;g.trees=trees;
+    g.logs=logs;g.altar.donated=donated;g.altar.level=level;g.player.x=px;g.player.y=py;g.jacks=jacks;g.vacant=vacant;g.huts=[...jacks.map(j=>j.hut),...vacant].filter(Boolean);g.lap={angle:null,sum:0};g.altar.huts=g.huts;g.trees=trees;
     return true;
   }catch(e){return false;}
 }
 
 // Код сохранения: только важное, упакованное по битам в буквы и цифры (без похожих O/0, I/L/1).
 // Деревья и положение персонажей в код не входят
-const CODE_CHARS="0123456789ABCDEFGHJKMNPQRSTVWXYZ",CODE_VERSION=1,HUT_GRID=8;
+const CODE_CHARS="0123456789ABCDEFGHJKMNPQRSTVWXYZ",CODE_VERSION=2,HUT_GRID=8;
 const checksum=bits=>{let h=2166136261;for(const b of bits)h=Math.imul(h^b.charCodeAt(0),16777619)>>>0;return(h%1024).toString(2).padStart(10,"0");};
 function encodeSave(g){
   let bits="";const put=(v,n)=>{bits+=v.toString(2).padStart(n,"0").slice(-n);};
@@ -252,6 +281,10 @@ function encodeSave(g){
     put(j.hut?1:0,1);
     if(j.hut){put(j.hut.level-1,2);put(Math.round(j.hut.x/HUT_GRID),9);put(Math.round(j.hut.y/HUT_GRID),9);}
     else put(Math.min(j.delivered,15),4);
+  }
+  for(let n=g.jacks.length;n<JACK_MAX;n++){ // пустые избы
+    const h=g.vacant[n];put(h?1:0,1);
+    if(h){put(h.level-1,2);put(Math.round(h.x/HUT_GRID),9);put(Math.round(h.y/HUT_GRID),9);}
   }
   while((bits.length+10)%5)bits+="0";
   bits+=checksum(bits);
@@ -266,14 +299,16 @@ function decodeSave(code){
   let pos=0;const take=n=>{if(pos+n>bits.length)throw new Error("short code");pos+=n;return parseInt(bits.slice(pos-n,pos),2);};
   const takeNum=()=>{let v=0,m=1,more;do{more=take(1);v+=take(4)*m;m*=16;}while(more);return v;};
   try{
-    if(take(3)!==CODE_VERSION)return null;
+    const version=take(3);if(version<1||version>CODE_VERSION)return null;
     const logs=takeNum(),donated=takeNum(),level=take(2)+1,count=take(3),altar={x:ALTAR_X,y:ALTAR_Y};
     const jacks=Array.from({length:Math.min(count,JACK_MAX)},(_,n)=>{
       const{x,y}=makeJack(altar,n);
       if(!take(1))return{x,y,delivered:take(4),load:0,hut:null};
       const lv=take(2)+1;return{x,y,delivered:HUT_LOGS,load:0,hut:{level:lv,x:take(9)*HUT_GRID,y:take(9)*HUT_GRID}};
     });
-    return{logs,donated,level,player:[(WORLD_W/2)*TILE,(WORLD_H/2)*TILE],trees:[],jacks};
+    const takeHut=()=>({level:take(2)+1,x:take(9)*HUT_GRID,y:take(9)*HUT_GRID}),vacant=[];
+    if(version>1)for(let n=count;n<JACK_MAX;n++)if(take(1))vacant[n]=takeHut();
+    return{vacant,logs,donated,level,player:[(WORLD_W/2)*TILE,(WORLD_H/2)*TILE],trees:[],jacks};
   }catch(e){return null;}
 }
 
@@ -305,6 +340,8 @@ function ForestGame(){
   const [logs,setLogs]=useState(0);
   const [jackCount,setJackCount]=useState(0);
   const [level,setLevel]=useState(1);
+  const [toast,setToast]=useState(null);
+  useEffect(()=>{if(!toast)return;const t=setTimeout(()=>setToast(null),2000);return()=>clearTimeout(t);},[toast]);
   const [hutLevel,setHutLevel]=useState(0); // 0 — рядом нет избушки
   const [donated,setDonated]=useState(0);
   const [logAnim,setLogAnim]=useState(0);
@@ -318,7 +355,7 @@ function ForestGame(){
     trees:buildTrees(mulberry32(99)),tiles:buildWorld(mulberry32(7)),
     cam:{x:0,y:0},keys:{},logs:0,particles:[],droppedLogs:[],donateLogs:[],
     lastChop:0,lastDonate:0,altar:{x:ALTAR_X,y:ALTAR_Y,donated:0,flare:0,level:1},
-    nearTree:false,nearAltar:false,touch:{active:false,wx:0,wy:0,cx:0,cy:0},ripples:[],jacks:[],huts:[],
+    nearTree:false,nearAltar:false,touch:{active:false,wx:0,wy:0,cx:0,cy:0},ripples:[],jacks:[],huts:[],vacant:[],lap:{angle:null,sum:0},
   });
 
   useEffect(()=>{setIsMobile('ontouchstart' in window||navigator.maxTouchPoints>0);},[]);
@@ -385,7 +422,9 @@ function ForestGame(){
     const g=G.current,n=g.jacks.length,price=jackPrice(n);
     if(!g.nearAltar||n>=JACK_MAX||g.altar.donated<price)return;
     g.altar.donated-=price;setDonated(g.altar.donated);
-    g.jacks.push(makeJack(g.altar,n));
+    const jack=makeJack(g.altar,n);
+    if(g.vacant[n]){jack.hut=g.vacant[n];jack.hut.color=jack.shirt[0];jack.delivered=HUT_LOGS;g.vacant[n]=null;}
+    g.jacks.push(jack);
     setJackCount(g.jacks.length);
   };
 
@@ -440,13 +479,23 @@ function ForestGame(){
         if(t.chopped){
           t.regrowTimer+=dt;
           // не вырастаем прямо на игроке: ждём, пока он отойдёт
-          if(t.regrowTimer>=REGROW_MS&&[player,...g.jacks].every(c=>Math.hypot(c.x-t.x,c.y-t.y)>REGROW_SAFE_DIST)){t.chopped=false;t.health=t.maxHealth;t.chopAnim=0;t.grow=0;}
+          if(t.regrowTimer>=REGROW_MS&&[player,...g.jacks.filter(j=>!j.inside)].every(c=>Math.hypot(c.x-t.x,c.y-t.y)>REGROW_SAFE_DIST)){t.chopped=false;t.health=t.maxHealth;t.chopAnim=0;t.grow=0;}
         }else if(t.grow<1)t.grow=Math.min(1,t.grow+dt/GROW_MS);
       }
       const adx=player.x-altar.x,ady=player.y-altar.y,altarDist=Math.sqrt(adx*adx+ady*ady),range=ALTAR_LEVELS[altar.level-1].range,nowNearAltar=altarDist<range;
       if(g.nearAltar!==nowNearAltar){g.nearAltar=nowNearAltar;setNearAltar(nowNearAltar);}
       const nearHut=g.huts.find(h=>Math.hypot(player.x-h.x,player.y-(h.y-16))<HUT_UPGRADE_DIST)||null;
       if(g.nearHut!==nearHut){g.nearHut=nearHut;setHutLevel(nearHut?nearHut.level:0);}
+      const lapDir=trackLap(g.lap,player,altar);
+      let gift=0;
+      if(lapDir>0){gift=LAP_REWARD[altar.level-1];setToast({text:`☀️ +${gift} 🪵`,id:ts});}
+      else if(lapDir<0&&g.jacks.length){
+        gift=SACRIFICE_REWARD;
+        g.jacks.forEach((j,n)=>{if(j.hut){j.hut.occupied=false;g.vacant[n]=j.hut;}
+          for(let i=0;i<20;i++)particles.push({x:j.inside?j.hut.x:j.x,y:(j.inside?j.hut.y:j.y)-10,vx:(Math.random()-0.5)*5,vy:-Math.random()*5-1,life:1,size:4+Math.random()*7,color:["#7a0f0f","#c0392b","#dddddd"][i%3],rot:0,rotV:(Math.random()-0.5)*0.3});});
+        g.jacks=[];setJackCount(0);setToast({text:`💀 Лесорубы принесены в жертву: +${gift} 🪵`,id:ts});
+      }
+      if(gift){altar.donated+=gift;setDonated(altar.donated);setDonateAnim(a=>a+1);altar.flare=1;if(lapDir<0)saveGame(g);}
       let nearest=null,nearD=Infinity;
       for(const t of trees){if(t.chopped||t.grow<1)continue;const dd=Math.sqrt((player.x-t.x)**2+(player.y-t.y)**2);if(dd<CHOP_RANGE&&dd<nearD){nearD=dd;nearest=t;}}
       if(g.nearTree!==!!nearest){g.nearTree=!!nearest;setNearTree(!!nearest);}
@@ -479,7 +528,7 @@ function ForestGame(){
       if(touch.active&&(Math.abs(touch.wx-player.x)>18||Math.abs(touch.wy-player.y)>18)){ctx.fillStyle="rgba(255,240,80,0.7)";drawTargetMarker(ctx,touch.wx-camX,touch.wy-camY,ts);}
       if(nowNearAltar){const pulse=0.3+0.2*Math.sin(ts*0.004);ctx.strokeStyle=`rgba(255,160,0,${pulse})`;ctx.lineWidth=2;ctx.setLineDash([6,6]);ctx.beginPath();ctx.arc(altar.x-camX,altar.y-camY,range,0,Math.PI*2);ctx.stroke();ctx.setLineDash([]);ctx.lineWidth=1;}
       drawSacredGround(ctx,altar.x-camX,altar.y-camY,altar.level,ts);
-      const renderList=[...trees.map(t=>({k:"tree",t,y:t.y})),{k:"altar",y:altar.y+10},...ALTAR_PROPS[altar.level-1].map(o=>({k:"prop",o,y:altar.y+o.y-8})),{k:"player",y:player.y},...g.huts.map(h=>({k:"hut",h,y:h.y-8})),...g.jacks.map(j=>({k:"jack",j,y:j.y}))].sort((a,b)=>a.y-b.y);
+      const renderList=[...trees.map(t=>({k:"tree",t,y:t.y})),{k:"altar",y:altar.y+10},...ALTAR_PROPS[altar.level-1].map(o=>({k:"prop",o,y:altar.y+o.y-8})),{k:"player",y:player.y},...g.huts.map(h=>({k:"hut",h,y:h.y-8})),...g.jacks.filter(j=>!j.inside).map(j=>({k:"jack",j,y:j.y}))].sort((a,b)=>a.y-b.y);
       for(const ro of renderList){if(ro.k==="tree"){const t=ro.t,sx=t.x-camX,sy=t.y-camY;if(sx>-120&&sx<W+120&&sy>-180&&sy<H+60)drawTree(ctx,t,camX,camY);}else if(ro.k==="altar"){drawAltar(ctx,altar,camX,camY,ts);}else if(ro.k==="prop"){drawProp(ctx,ro.o,altar.x+ro.o.x-camX,altar.y+ro.o.y-camY,ts);}else if(ro.k==="hut"){drawHut(ctx,ro.h,ro.h.x-camX,ro.h.y-camY,ts);}else if(ro.k==="jack"){const j=ro.j;drawPlayer(ctx,j.x-camX,j.y-camY,j);if(j.carrying)for(let i=0;i<j.load;i++)drawLog(ctx,j.x-camX,j.y-camY-36-i*9,0);}else{player.rank=altar.level;drawPlayer(ctx,player.x-camX,player.y-camY,player);}}
       for(const dl of droppedLogs){const t=1-dl.life,x=dl.x-camX+t*80,y=dl.y-camY-Math.sin(t*Math.PI)*50;ctx.globalAlpha=dl.life;const sc=0.5+dl.life*0.5;ctx.save();ctx.translate(x,y);ctx.scale(sc,sc);drawLog(ctx,0,0,dl.rot);ctx.restore();ctx.globalAlpha=1;}
       for(const dl of donateLogs){if(dl.delay>0)continue;const t=dl.progress,lx=dl.sx+(altar.x-dl.sx)*t,ly=(dl.sy+(altar.y-24-dl.sy)*t)-Math.sin(t*Math.PI)*dl.height,alpha=t>0.75?(1-t)*4:1;ctx.globalAlpha=Math.max(0,alpha);const sc=0.55+0.1*(1-t);ctx.save();ctx.translate(lx-camX,ly-camY);ctx.scale(sc,sc);drawLog(ctx,0,0,dl.rot+t*3);ctx.restore();ctx.globalAlpha=1;}
@@ -513,6 +562,7 @@ function ForestGame(){
       {hutLevel>0&&(()=>{const next=HUT_LEVELS[hutLevel],off=!next||logs<next.cost;return(<button onClick={e=>{e.currentTarget.blur();handleHutUpgrade();}} disabled={off} style={{position:"absolute",bottom:72,left:"50%",transform:"translateX(-50%)",background:"#3a2410",border:"3px solid #f5c542",borderRadius:10,padding:"10px 16px",color:"#ffe7b0",fontSize:8,fontFamily:"'Press Start 2P',monospace",whiteSpace:"nowrap",cursor:"pointer",opacity:off?0.55:1}}>{next?`🏠 Изба ур.${hutLevel+1} за ${next.cost} из рюкзака${isMobile?"":" · U"}`:"🏠 Изба: высший уровень"}</button>);})()}
       <button onClick={e=>{e.currentTarget.blur();handleReset();}} title="Начать заново" aria-label="Начать заново" style={{position:"absolute",top:16,left:"50%",transform:"translateX(-50%)",width:36,height:36,background:"rgba(0,0,0,0.6)",border:"2px solid rgba(255,255,255,0.2)",borderRadius:8,color:"rgba(255,255,255,0.7)",fontSize:18,cursor:"pointer"}}>↺</button>
       <button onClick={e=>{e.currentTarget.blur();G.current.keys={};setSaveCode(encodeSave(G.current));}} title="Код сохранения" aria-label="Код сохранения" style={{position:"absolute",top:58,left:"50%",transform:"translateX(-50%)",width:36,height:36,background:"rgba(0,0,0,0.6)",border:"2px solid rgba(255,255,255,0.2)",borderRadius:8,fontSize:16,cursor:"pointer"}}>💾</button>
+      {toast&&<div key={toast.id} style={{position:"absolute",top:108,left:16,right:16,textAlign:"center",color:"#ffe050",fontSize:9,lineHeight:1.6,textShadow:"0 2px 4px #000",pointerEvents:"none"}}>{toast.text}</div>}
       <HintBar isMobile={isMobile} nearTree={nearTree} nearAltar={nearAltar} logs={logs}/>
       {saveCode!==null&&<SaveDialog code={saveCode} onLoad={handleLoadCode} onClose={()=>setSaveCode(null)}/>}
     </div>
