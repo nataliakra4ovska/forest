@@ -14,8 +14,25 @@
 <script type="text/babel">
 const { useState, useEffect, useRef } = React;
 
-const TILE=64,WORLD_W=42,WORLD_H=32,SPEED=2.8,TREE_COUNT=35;
-const CHOP_RANGE=72,CHOP_COOLDOWN=550,DONATE_RANGE=95;
+const TILE=64,WORLD_W=42,WORLD_H=32,SPEED=4.5,TREE_COUNT=35;
+const CHOP_RANGE=72,CHOP_COOLDOWN=550;
+// REGROW_MS — через сколько пень снова станет деревом, GROW_MS — сколько длится рост
+const REGROW_MS=30000,GROW_MS=2000,REGROW_SAFE_DIST=100;
+// твёрдая зона алтаря: овал по камням с учётом того, где у персонажа ноги
+const ALTAR_HIT_RX=52,ALTAR_HIT_RY=24,ALTAR_HIT_DY=-10;
+// Лесорубы: цена = JACK_PRICE + JACK_PRICE_STEP * сколько уже нанято
+const JACK_PRICE=5,JACK_PRICE_STEP=3,JACK_MAX=5;
+const JACK_SPEED=2.6,JACK_COOLDOWN=900,JACK_REACH=50;
+const JACK_SHIRTS=[["#c0392b","#962d22","#e06b5f"],["#27805a","#1d6144","#4fae86"],["#8e44ad","#6c3483","#b07cc6"],["#d38b16","#a66d10","#f0b24a"],["#566573","#414d57","#85929e"]];
+const jackPrice=n=>JACK_PRICE+JACK_PRICE_STEP*n;
+// Уровни капища: цена перехода на этот уровень (в брёвнах) и радиус пожертвования
+const ALTAR_LEVELS=[{name:"Алтарь",cost:0,range:95},{name:"Святилище",cost:30,range:115},{name:"Капище",cost:80,range:135}];
+// Стоящие предметы: x,y — смещение основания от центра алтаря, h — высота идола
+const ALTAR_PROPS=[
+  [],
+  [{type:"idol",x:-60,y:-30,h:70},{type:"idol",x:60,y:-30,h:70},{type:"stone",x:-90,y:22},{type:"stone",x:90,y:22}],
+  [{type:"idol",x:0,y:-52,h:128},{type:"idol",x:-80,y:-30,h:88},{type:"idol",x:80,y:-30,h:88},{type:"skull",x:-108,y:36},{type:"skull",x:108,y:36},{type:"stone",x:-58,y:72},{type:"stone",x:58,y:72}],
+];
 const ALTAR_TX=10,ALTAR_TY=8;
 const ALTAR_X=ALTAR_TX*TILE+TILE/2,ALTAR_Y=ALTAR_TY*TILE+TILE/2;
 
@@ -28,11 +45,43 @@ function drawGrass(ctx,tiles,camX,camY,W,H){const PAL=["#4e8a53","#52965a","#478
 function drawAltarGround(ctx,sx,sy){ctx.fillStyle="#c9b06a";ctx.beginPath();ctx.ellipse(sx,sy+6,52,24,0,0,Math.PI*2);ctx.fill();ctx.fillStyle="#d4bc7a";ctx.beginPath();ctx.ellipse(sx-4,sy+2,38,17,0,0,Math.PI*2);ctx.fill();}
 function drawAltarStones(ctx,sx,sy){const SC=["#8a8a8a","#9e9e9e","#707070","#b0b0b0"];for(let i=0;i<8;i++){const a=(i/8)*Math.PI*2-0.2,r=34,px=sx+Math.cos(a)*r,py=sy+8+Math.sin(a)*r*0.42;ctx.fillStyle=SC[i%4];ctx.beginPath();ctx.ellipse(px,py,9,6,a*0.4,0,Math.PI*2);ctx.fill();ctx.fillStyle="rgba(255,255,255,0.15)";ctx.beginPath();ctx.ellipse(px-2,py-1,4,2.5,a*0.4,0,Math.PI*2);ctx.fill();}}
 function drawFire(ctx,sx,sy,intensity,ts){const t=ts*0.004,h=22+intensity*18;const grd=ctx.createRadialGradient(sx,sy-10,2,sx,sy,55+intensity*20);grd.addColorStop(0,`rgba(255,140,0,${0.22+intensity*0.12})`);grd.addColorStop(0.5,`rgba(255,80,0,${0.08+intensity*0.06})`);grd.addColorStop(1,"rgba(255,60,0,0)");ctx.fillStyle=grd;ctx.beginPath();ctx.arc(sx,sy,75+intensity*20,0,Math.PI*2);ctx.fill();const flames=[{col:"#cc2200",alpha:0.75,hw:13,ph:1.0,count:3},{col:"#ff5500",alpha:0.85,hw:10,ph:0.80,count:3},{col:"#ff9900",alpha:0.90,hw:7,ph:0.60,count:2},{col:"#ffdd00",alpha:0.90,hw:4,ph:0.40,count:1}];for(let fi=0;fi<flames.length;fi++){const{col,alpha,hw,ph,count}=flames[fi];ctx.fillStyle=col;for(let f=0;f<count;f++){const ox=Math.sin(t*(1.4+f*0.4)+f*2.1+fi)*6,sw=Math.sin(t*(1.9+f*0.6)+fi*1.2)*hw*0.35,fh=h*ph*(0.82+Math.sin(t*(2.1+f*0.8)+fi*1.5)*0.18);ctx.globalAlpha=alpha*(0.85+Math.sin(t+f+fi)*0.15);ctx.beginPath();ctx.moveTo(sx+ox-hw+sw,sy-4);ctx.quadraticCurveTo(sx+ox+sw+3,sy-4-fh*0.7,sx+ox+sw,sy-4-fh);ctx.quadraticCurveTo(sx+ox+sw-3,sy-4-fh*0.7,sx+ox+hw+sw,sy-4);ctx.fill();}}ctx.fillStyle="#fff8e0";ctx.globalAlpha=0.75;ctx.beginPath();ctx.ellipse(sx+Math.sin(t*3)*2,sy-6,3,4,0,0,Math.PI*2);ctx.fill();ctx.globalAlpha=1;for(let i=0;i<7;i++){const et=((ts*0.0009+i*0.3)%1),ex=sx+Math.sin(i*1.9+ts*0.0025)*12,ey=sy-6-et*50,ea=(1-et/0.9)*0.85;if(et<0.9&&ea>0){ctx.globalAlpha=ea;ctx.fillStyle=et<0.4?"#ffaa00":"#ff5500";const es=1.5+Math.sin(i*2.3)*0.8;ctx.fillRect(ex-es,ey-es,es*2,es*2);}}ctx.globalAlpha=1;}
-function drawAltar(ctx,altar,camX,camY,ts){const sx=altar.x-camX,sy=altar.y-camY;if(sx<-120||sx>ctx.canvas.width+120||sy<-160||sy>ctx.canvas.height+60)return;drawAltarGround(ctx,sx,sy);ctx.fillStyle="#5a3518";ctx.fillRect(sx-16,sy-2,32,12);ctx.fillStyle="#6b4226";ctx.fillRect(sx-12,sy-4,24,10);ctx.fillStyle="#8b5a35";ctx.fillRect(sx-8,sy-3,16,7);drawAltarStones(ctx,sx,sy);drawFire(ctx,sx,sy-2,Math.min(1,altar.flare+0.3),ts);ctx.fillStyle="#5a3518";ctx.fillRect(sx+24,sy-72,4,44);ctx.fillStyle="#7a4a22";ctx.fillRect(sx+8,sy-78,48,20);ctx.fillStyle="#4a2a10";ctx.fillRect(sx+10,sy-76,44,16);ctx.fillStyle="#f5c870";ctx.font="bold 6px 'Press Start 2P',monospace";ctx.textAlign="center";ctx.fillText("ЖЕРТВ.",sx+32,sy-65);ctx.textAlign="left";if(altar.donated>0){ctx.fillStyle="rgba(0,0,0,0.6)";ctx.fillRect(sx-22,sy-100,44,16);ctx.fillStyle="#ffe090";ctx.font="7px 'Press Start 2P',monospace";ctx.textAlign="center";ctx.fillText(altar.donated+" 🔥",sx,sy-88);ctx.textAlign="left";}}
+function drawAltar(ctx,altar,camX,camY,ts){const sx=altar.x-camX,sy=altar.y-camY;if(sx<-220||sx>ctx.canvas.width+220||sy<-220||sy>ctx.canvas.height+220)return;drawAltarGround(ctx,sx,sy);ctx.fillStyle="#5a3518";ctx.fillRect(sx-16,sy-2,32,12);ctx.fillStyle="#6b4226";ctx.fillRect(sx-12,sy-4,24,10);ctx.fillStyle="#8b5a35";ctx.fillRect(sx-8,sy-3,16,7);drawAltarStones(ctx,sx,sy);ctx.save();ctx.translate(sx,sy-2);const fs=1+(altar.level-1)*0.25;ctx.scale(fs,fs);drawFire(ctx,0,0,Math.min(1,altar.flare+0.3),ts);ctx.restore();if(altar.level===1){ctx.fillStyle="#5a3518";ctx.fillRect(sx+24,sy-72,4,44);ctx.fillStyle="#7a4a22";ctx.fillRect(sx+8,sy-78,48,20);ctx.fillStyle="#4a2a10";ctx.fillRect(sx+10,sy-76,44,16);ctx.fillStyle="#f5c870";ctx.font="bold 6px 'Press Start 2P',monospace";ctx.textAlign="center";ctx.fillText("ЖЕРТВ.",sx+32,sy-65);ctx.textAlign="left";}if(altar.donated>0){const cy=altar.level===3?sy-212:sy-100;ctx.fillStyle="rgba(0,0,0,0.6)";ctx.fillRect(sx-22,cy,44,16);ctx.fillStyle="#ffe090";ctx.font="7px 'Press Start 2P',monospace";ctx.textAlign="center";ctx.fillText(altar.donated+" 🔥",sx,cy+12);ctx.textAlign="left";}}
 
-function drawTree(ctx,tree,camX,camY){const sx=tree.x-camX,sy=tree.y-camY,s=tree.size;const shake=tree.chopAnim>0?Math.sin(tree.chopAnim*0.8)*4*(tree.chopAnim/10):0;if(tree.chopped){ctx.fillStyle="#6b4226";ctx.fillRect(sx-10,sy-4,20,12);ctx.fillStyle="#8b5a35";ctx.fillRect(sx-7,sy-2,14,8);ctx.strokeStyle="#7a4a28";ctx.lineWidth=1;ctx.beginPath();ctx.arc(sx,sy+2,3,0,Math.PI*2);ctx.stroke();ctx.beginPath();ctx.arc(sx,sy+2,6,0,Math.PI*2);ctx.stroke();return;}ctx.fillStyle="rgba(0,0,0,0.22)";ctx.beginPath();ctx.ellipse(sx+shake*0.2,sy+8,22*s,9*s,0,0,Math.PI*2);ctx.fill();ctx.fillStyle="#6b4226";ctx.fillRect(sx-9*s+shake,sy-18*s,18*s,32*s);ctx.fillStyle="#8b5a35";ctx.fillRect(sx-5*s+shake,sy-15*s,8*s,26*s);ctx.fillStyle="#5a3518";ctx.fillRect(sx+3*s+shake,sy-15*s,3*s,26*s);const lc=tree.leafColor===0?["#1b4332","#2d6a4f","#40916c","#52b788"]:["#2d4a1e","#4a7c3c","#6aad58","#8fd670"];const cx0=sx+shake,cy0=sy-32*s,r0=28*s,r1=22*s,r2=16*s;ctx.fillStyle=lc[0];ctx.beginPath();ctx.arc(cx0,cy0,r0,0,Math.PI*2);ctx.fill();ctx.beginPath();ctx.arc(cx0-16*s,cy0+10*s,r0*0.75,0,Math.PI*2);ctx.fill();ctx.beginPath();ctx.arc(cx0+16*s,cy0+10*s,r0*0.75,0,Math.PI*2);ctx.fill();ctx.fillStyle=lc[1];ctx.beginPath();ctx.arc(cx0-2,cy0-4,r1,0,Math.PI*2);ctx.fill();ctx.beginPath();ctx.arc(cx0-14*s,cy0+6*s,r1*0.8,0,Math.PI*2);ctx.fill();ctx.beginPath();ctx.arc(cx0+14*s,cy0+6*s,r1*0.8,0,Math.PI*2);ctx.fill();ctx.fillStyle=lc[2];ctx.beginPath();ctx.arc(cx0-4,cy0-6,r2,0,Math.PI*2);ctx.fill();ctx.fillStyle=lc[3];ctx.globalAlpha=0.55;ctx.beginPath();ctx.arc(cx0-8,cy0-14,r2*0.45,0,Math.PI*2);ctx.fill();ctx.globalAlpha=1;if(tree.health<tree.maxHealth){const bx=sx-22,by=sy-68*s;ctx.fillStyle="#300";ctx.fillRect(bx,by,44,7);ctx.fillStyle=tree.health===1?"#e74c3c":"#2ecc71";ctx.fillRect(bx,by,44*(tree.health/tree.maxHealth),7);ctx.strokeStyle="#000";ctx.lineWidth=1;ctx.strokeRect(bx,by,44,7);}}
+function drawTree(ctx,tree,camX,camY){const sx=tree.x-camX,sy=tree.y-camY,s=tree.size*(0.3+0.7*(tree.grow??1));const shake=tree.chopAnim>0?Math.sin(tree.chopAnim*0.8)*4*(tree.chopAnim/10):0;if(tree.chopped){ctx.fillStyle="#6b4226";ctx.fillRect(sx-10,sy-4,20,12);ctx.fillStyle="#8b5a35";ctx.fillRect(sx-7,sy-2,14,8);ctx.strokeStyle="#7a4a28";ctx.lineWidth=1;ctx.beginPath();ctx.arc(sx,sy+2,3,0,Math.PI*2);ctx.stroke();ctx.beginPath();ctx.arc(sx,sy+2,6,0,Math.PI*2);ctx.stroke();return;}ctx.fillStyle="rgba(0,0,0,0.22)";ctx.beginPath();ctx.ellipse(sx+shake*0.2,sy+8,22*s,9*s,0,0,Math.PI*2);ctx.fill();ctx.fillStyle="#6b4226";ctx.fillRect(sx-9*s+shake,sy-18*s,18*s,32*s);ctx.fillStyle="#8b5a35";ctx.fillRect(sx-5*s+shake,sy-15*s,8*s,26*s);ctx.fillStyle="#5a3518";ctx.fillRect(sx+3*s+shake,sy-15*s,3*s,26*s);const lc=tree.leafColor===0?["#1b4332","#2d6a4f","#40916c","#52b788"]:["#2d4a1e","#4a7c3c","#6aad58","#8fd670"];const cx0=sx+shake,cy0=sy-32*s,r0=28*s,r1=22*s,r2=16*s;ctx.fillStyle=lc[0];ctx.beginPath();ctx.arc(cx0,cy0,r0,0,Math.PI*2);ctx.fill();ctx.beginPath();ctx.arc(cx0-16*s,cy0+10*s,r0*0.75,0,Math.PI*2);ctx.fill();ctx.beginPath();ctx.arc(cx0+16*s,cy0+10*s,r0*0.75,0,Math.PI*2);ctx.fill();ctx.fillStyle=lc[1];ctx.beginPath();ctx.arc(cx0-2,cy0-4,r1,0,Math.PI*2);ctx.fill();ctx.beginPath();ctx.arc(cx0-14*s,cy0+6*s,r1*0.8,0,Math.PI*2);ctx.fill();ctx.beginPath();ctx.arc(cx0+14*s,cy0+6*s,r1*0.8,0,Math.PI*2);ctx.fill();ctx.fillStyle=lc[2];ctx.beginPath();ctx.arc(cx0-4,cy0-6,r2,0,Math.PI*2);ctx.fill();ctx.fillStyle=lc[3];ctx.globalAlpha=0.55;ctx.beginPath();ctx.arc(cx0-8,cy0-14,r2*0.45,0,Math.PI*2);ctx.fill();ctx.globalAlpha=1;if(tree.health<tree.maxHealth){const bx=sx-22,by=sy-68*s;ctx.fillStyle="#300";ctx.fillRect(bx,by,44,7);ctx.fillStyle=tree.health===1?"#e74c3c":"#2ecc71";ctx.fillRect(bx,by,44*(tree.health/tree.maxHealth),7);ctx.strokeStyle="#000";ctx.lineWidth=1;ctx.strokeRect(bx,by,44,7);}}
 
-function drawPlayer(ctx,px,py,state){const{facing,walkFrame,chopAnim,vx,vy}=state;const bob=(vx||vy)?Math.sin(walkFrame*0.55)*2.5:0;const x=Math.round(px),y=Math.round(py+bob);ctx.fillStyle="rgba(0,0,0,0.25)";ctx.beginPath();ctx.ellipse(x,py+22,13,5,0,0,Math.PI*2);ctx.fill();const sw=chopAnim>0?Math.sin(chopAnim*0.5):0;const legSwing=(vx||vy)?Math.sin(walkFrame*0.55)*7:0;ctx.fillStyle="#2c4a8a";ctx.fillRect(x-8,y+10+legSwing,8,13);ctx.fillRect(x,y+10-legSwing,8,13);ctx.fillStyle="#1a2f60";ctx.fillRect(x-8,y+20+legSwing,8,3);ctx.fillRect(x,y+20-legSwing,8,3);ctx.fillStyle="#5b8dd9";ctx.fillRect(x-11,y-10,22,22);ctx.fillStyle="#3a70c0";ctx.fillRect(x-11,y-10,22,4);ctx.fillStyle="#7aaae8";ctx.fillRect(x-9,y-8,6,10);if(chopAnim>0){const armAngle=-0.8+sw*1.8;ctx.save();ctx.translate(x+13,y-4);ctx.rotate(armAngle);ctx.fillStyle="#f5c5a0";ctx.fillRect(-3,-5,6,16);ctx.fillStyle="#8b5a35";ctx.fillRect(-2,-22,4,24);ctx.fillStyle="#aaaaaa";ctx.fillRect(-8,-28,16,10);ctx.fillStyle="#cccccc";ctx.fillRect(-6,-27,8,7);ctx.fillStyle="#888";ctx.fillRect(-8,-28,5,10);ctx.restore();ctx.save();ctx.translate(x-13,y-4);ctx.rotate(-armAngle*0.3);ctx.fillStyle="#f5c5a0";ctx.fillRect(-3,-5,6,14);ctx.restore();}else{ctx.fillStyle="#f5c5a0";ctx.fillRect(x-17,y-8,6,14);ctx.fillRect(x+11,y-8,6,14);}ctx.fillStyle="#f5c5a0";ctx.fillRect(x-9,y-26,18,18);ctx.fillStyle="#e8b090";ctx.fillRect(x-9,y-10,18,2);ctx.fillStyle="#2c1a0e";if(facing!=="up"){const ey=y-21;ctx.fillRect(x-6,ey,3,3);ctx.fillRect(x+3,ey,3,3);ctx.fillStyle="#fff";ctx.fillRect(x-5,ey,1,1);ctx.fillRect(x+4,ey,1,1);}ctx.fillStyle="#4a2c0e";ctx.fillRect(x-9,y-26,18,6);ctx.fillRect(x-11,y-24,3,10);if(facing!=="up")ctx.fillRect(x+8,y-26,3,8);ctx.fillRect(x-9,y-28,18,3);}
+// Облачение героя по уровню алтаря: 2 — ученик волхва, 3 — волхв
+function drawRobe(ctx,x,y,rank,facing,legSwing){
+  const hem=rank===3?21:16;
+  ctx.fillStyle=rank===3?"#ece6d2":"#d9cba6";ctx.beginPath();ctx.moveTo(x-11,y-10);ctx.lineTo(x+11,y-10);ctx.lineTo(x+(rank===3?15:12),y+hem);ctx.lineTo(x-(rank===3?15:12),y+hem);ctx.fill();
+  // красная обережная вышивка: ромбы по подолу и ворот
+  ctx.fillStyle="#a8261c";ctx.fillRect(x-(rank===3?14:12),y+hem-4,rank===3?28:24,4);ctx.fillRect(x-6,y-10,12,3);
+  ctx.fillStyle="#f3d9a0";for(let i=-10;i<=8;i+=6){ctx.beginPath();ctx.moveTo(x+i,y+hem-2);ctx.lineTo(x+i+2,y+hem-4);ctx.lineTo(x+i+4,y+hem-2);ctx.lineTo(x+i+2,y+hem);ctx.fill();}
+  ctx.fillStyle="#6b3a1a";ctx.fillRect(x-11,y+3,22,4);ctx.fillRect(x+4,y+7,3,7);
+  if(rank===3&&facing==="up"){ctx.fillStyle="#5c4a3a";ctx.beginPath();ctx.moveTo(x-12,y-10);ctx.lineTo(x+12,y-10);ctx.lineTo(x+14,y+14);ctx.lineTo(x-14,y+14);ctx.fill();ctx.fillStyle="#76614c";for(let i=-12;i<=8;i+=5)ctx.fillRect(x+i,y+12,3,5);}
+}
+function drawVolkhvHead(ctx,x,y,rank,facing,chopping){
+  const hair=rank===3?"#d8d8d0":"#4a2c0e";
+  if(rank===3){ctx.fillStyle=hair;ctx.fillRect(x-9,y-29,18,9);ctx.fillRect(x-12,y-25,4,20);ctx.fillRect(x+8,y-25,4,20);if(facing==="up")ctx.fillRect(x-9,y-24,18,20);
+    ctx.fillStyle="#5c4a3a";ctx.fillRect(x-15,y-11,8,9);ctx.fillRect(x+7,y-11,8,9);}
+  if(facing!=="up"){ctx.fillStyle=hair;
+    if(rank===3){ctx.fillRect(x-7,y-16,14,3);ctx.beginPath();ctx.moveTo(x-9,y-15);ctx.lineTo(x+9,y-15);ctx.lineTo(x+4,y+1);ctx.lineTo(x,y+6);ctx.lineTo(x-4,y+1);ctx.fill();ctx.fillStyle="#b4b4aa";ctx.fillRect(x-1,y-10,2,13);}
+    else{ctx.fillRect(x-8,y-14,16,5);ctx.fillRect(x-5,y-9,10,3);}
+  }
+  // очелье с подвесками
+  ctx.fillStyle="#a8261c";ctx.fillRect(x-10,y-26,20,3);
+  ctx.fillStyle="#f5c542";if(facing!=="up")ctx.fillRect(x-2,y-27,4,5);
+  if(rank===3){ctx.fillRect(x-11,y-23,2,6);ctx.fillRect(x+9,y-23,2,6);if(facing!=="up"&&!chopping){ctx.beginPath();ctx.arc(x,y+9,3.5,0,Math.PI*2);ctx.fill();}}
+}
+function drawStaff(ctx,x,y){
+  const sx=x+17;ctx.fillStyle="#5a3518";ctx.fillRect(sx-2,y-30,4,52);
+  // навершие: резная голова и светящийся камень
+  ctx.fillStyle="#8b5a35";ctx.fillRect(sx-4,y-38,8,11);ctx.fillStyle="#2c1a0e";ctx.fillRect(sx-3,y-34,2,2);ctx.fillRect(sx+1,y-34,2,2);ctx.fillRect(sx-2,y-30,4,1);
+  ctx.fillStyle="rgba(255,170,40,0.35)";ctx.beginPath();ctx.arc(sx,y-42,7,0,Math.PI*2);ctx.fill();ctx.fillStyle="#ffcc44";ctx.beginPath();ctx.arc(sx,y-42,3.5,0,Math.PI*2);ctx.fill();
+  ctx.fillStyle="#f5c5a0";ctx.fillRect(sx-4,y-2,7,6);
+}
+
+function drawPlayer(ctx,px,py,state){const{rank=1,facing,walkFrame,chopAnim,vx,vy,shirt=["#5b8dd9","#3a70c0","#7aaae8"]}=state;const bob=(vx||vy)?Math.sin(walkFrame*0.55)*2.5:0;const x=Math.round(px),y=Math.round(py+bob);ctx.fillStyle="rgba(0,0,0,0.25)";ctx.beginPath();ctx.ellipse(x,py+22,13,5,0,0,Math.PI*2);ctx.fill();const sw=chopAnim>0?Math.sin(chopAnim*0.5):0;const legSwing=(vx||vy)?Math.sin(walkFrame*0.55)*7:0;ctx.fillStyle="#2c4a8a";ctx.fillRect(x-8,y+10+legSwing,8,13);ctx.fillRect(x,y+10-legSwing,8,13);ctx.fillStyle="#1a2f60";ctx.fillRect(x-8,y+20+legSwing,8,3);ctx.fillRect(x,y+20-legSwing,8,3);ctx.fillStyle=shirt[0];ctx.fillRect(x-11,y-10,22,22);ctx.fillStyle=shirt[1];ctx.fillRect(x-11,y-10,22,4);ctx.fillStyle=shirt[2];ctx.fillRect(x-9,y-8,6,10);if(rank>1)drawRobe(ctx,x,y,rank,facing,legSwing);if(chopAnim>0){const armAngle=-0.8+sw*1.8;ctx.save();ctx.translate(x+13,y-4);ctx.rotate(armAngle);ctx.fillStyle="#f5c5a0";ctx.fillRect(-3,-5,6,16);ctx.fillStyle="#8b5a35";ctx.fillRect(-2,-22,4,24);ctx.fillStyle="#aaaaaa";ctx.fillRect(-8,-28,16,10);ctx.fillStyle="#cccccc";ctx.fillRect(-6,-27,8,7);ctx.fillStyle="#888";ctx.fillRect(-8,-28,5,10);ctx.restore();ctx.save();ctx.translate(x-13,y-4);ctx.rotate(-armAngle*0.3);ctx.fillStyle="#f5c5a0";ctx.fillRect(-3,-5,6,14);ctx.restore();}else{ctx.fillStyle="#f5c5a0";ctx.fillRect(x-17,y-8,6,14);ctx.fillRect(x+11,y-8,6,14);}ctx.fillStyle="#f5c5a0";ctx.fillRect(x-9,y-26,18,18);ctx.fillStyle="#e8b090";ctx.fillRect(x-9,y-10,18,2);ctx.fillStyle="#2c1a0e";if(facing!=="up"){const ey=y-21;ctx.fillRect(x-6,ey,3,3);ctx.fillRect(x+3,ey,3,3);ctx.fillStyle="#fff";ctx.fillRect(x-5,ey,1,1);ctx.fillRect(x+4,ey,1,1);}ctx.fillStyle="#4a2c0e";ctx.fillRect(x-9,y-26,18,6);ctx.fillRect(x-11,y-24,3,10);if(facing!=="up")ctx.fillRect(x+8,y-26,3,8);ctx.fillRect(x-9,y-28,18,3);
+if(rank>1){if(!(chopAnim>0)){ctx.fillStyle=rank===3?"#ece6d2":"#d9cba6";ctx.fillRect(x-17,y-9,6,10);ctx.fillRect(x+11,y-9,6,10);ctx.fillStyle="#a8261c";ctx.fillRect(x-17,y-1,6,2);ctx.fillRect(x+11,y-1,6,2);}drawVolkhvHead(ctx,x,y,rank,facing,chopAnim>0);if(rank===3&&!(chopAnim>0))drawStaff(ctx,x,y);}}
 function drawLog(ctx,lx,ly,r){ctx.save();ctx.translate(lx,ly);ctx.rotate(r);ctx.fillStyle="#6b4226";ctx.fillRect(-12,-5,24,10);ctx.fillStyle="#8b5a35";ctx.fillRect(-10,-4,20,8);ctx.fillStyle="#c0956a";ctx.beginPath();ctx.ellipse(-12,0,5,8,0,0,Math.PI*2);ctx.fill();ctx.fillStyle="#a07040";ctx.beginPath();ctx.ellipse(-12,0,3,5,0,0,Math.PI*2);ctx.fill();ctx.beginPath();ctx.ellipse(12,0,5,8,0,0,Math.PI*2);ctx.fill();ctx.fillStyle="#a07040";ctx.beginPath();ctx.ellipse(12,0,3,5,0,0,Math.PI*2);ctx.fill();ctx.restore();}
 
 // БАГ 3 ИСПРАВЛЕН: обновление и отрисовка рипплов разделены на две функции.
@@ -44,9 +93,88 @@ function drawTargetMarker(ctx,cx,cy,ts){const pulse=0.5+0.5*Math.sin(ts*0.012),s
 
 function triggerDonate(g,setLogs,setDonated,setDonateAnim){const count=g.logs;if(count===0)return;g.logs=0;setLogs(0);g.altar.donated+=count;setDonated(g.altar.donated);setDonateAnim(a=>a+1);g.altar.flare=Math.min(1,g.altar.flare+count*0.35);for(let i=0;i<count;i++){g.donateLogs.push({sx:g.player.x,sy:g.player.y-10,progress:0,delay:i*180,rot:(Math.random()-0.5)*1.2,height:55+Math.random()*40});}}
 
+// Твёрдые зоны алтаря в координатах центра персонажа (ноги ниже центра, отсюда сдвиг по y)
+function altarSolids(a){return[{x:a.x,y:a.y+ALTAR_HIT_DY,rx:ALTAR_HIT_RX,ry:ALTAR_HIT_RY},...ALTAR_PROPS[a.level-1].map(o=>({x:a.x+o.x,y:a.y+o.y-16,rx:o.type==="idol"?(o.h>100?28:20):16,ry:13}))];}
+function pushOut(x,y,solids){for(const o of solids){const hx=(x-o.x)/o.rx,hy=(y-o.y)/o.ry,d=Math.hypot(hx,hy);if(d<1&&d>0.001){x=o.x+(hx/d)*o.rx;y=o.y+(hy/d)*o.ry;}}return[x,y];}
+
+function drawIdol(ctx,x,y,h,ts,phase){
+  const w=h>100?34:24,top=y-h;
+  ctx.fillStyle="rgba(0,0,0,0.25)";ctx.beginPath();ctx.ellipse(x,y,w*0.8,7,0,0,Math.PI*2);ctx.fill();
+  ctx.fillStyle="#6b4226";ctx.fillRect(x-w/2,top+10,w,h-10);ctx.fillStyle="#8b5a35";ctx.fillRect(x-w/2+3,top+10,w*0.35,h-10);ctx.fillStyle="#4a2a10";ctx.fillRect(x+w/2-4,top+10,4,h-10);
+  ctx.fillStyle="#5a3518";ctx.beginPath();ctx.ellipse(x,top+11,w/2+4,11,0,Math.PI,Math.PI*2);ctx.fill();ctx.fillRect(x-w/2-4,top+10,w+8,5);
+  const fy=top+22;ctx.fillStyle="#2c1a0e";ctx.fillRect(x-w/2+3,fy,w-6,3);
+  ctx.fillStyle=`rgba(255,170,40,${0.7+0.3*Math.sin(ts*0.003+phase)})`;ctx.fillRect(x-w/4-2,fy+5,4,4);ctx.fillRect(x+w/4-2,fy+5,4,4);
+  ctx.fillStyle="#2c1a0e";ctx.fillRect(x-2,fy+5,4,11);
+  ctx.strokeStyle="#c0956a";ctx.lineWidth=3;ctx.beginPath();ctx.moveTo(x-w/2+3,fy+30);ctx.quadraticCurveTo(x-4,fy+14,x,fy+19);ctx.quadraticCurveTo(x+4,fy+14,x+w/2-3,fy+30);ctx.stroke();
+  ctx.strokeStyle="#3a2008";ctx.lineWidth=2;for(let by=fy+38;by<y-8;by+=18){ctx.beginPath();for(let i=0;i<=6;i++){const px=x-w/2+i*w/6,py=by+(i%2?6:0);i?ctx.lineTo(px,py):ctx.moveTo(px,py);}ctx.stroke();}
+  ctx.lineWidth=1;
+}
+function drawProp(ctx,o,x,y,ts){
+  if(o.type==="idol"){drawIdol(ctx,x,y,o.h,ts,o.x);return;}
+  ctx.fillStyle="rgba(0,0,0,0.25)";ctx.beginPath();ctx.ellipse(x,y,14,5,0,0,Math.PI*2);ctx.fill();
+  if(o.type==="stone"){ctx.fillStyle="#7d7d7d";ctx.beginPath();ctx.moveTo(x-12,y);ctx.lineTo(x-9,y-28);ctx.quadraticCurveTo(x,y-40,x+8,y-30);ctx.lineTo(x+12,y);ctx.fill();ctx.fillStyle="rgba(255,255,255,0.18)";ctx.fillRect(x-7,y-28,4,22);ctx.strokeStyle="#4d4d4d";ctx.lineWidth=2;ctx.beginPath();ctx.arc(x+1,y-18,5,0,Math.PI*1.6);ctx.arc(x+1,y-18,2,Math.PI*1.6,Math.PI*3);ctx.stroke();ctx.lineWidth=1;return;}
+  // череп тура на колу
+  ctx.fillStyle="#5a3518";ctx.fillRect(x-3,y-44,6,44);
+  ctx.strokeStyle="#d8cfae";ctx.lineWidth=4;ctx.beginPath();ctx.moveTo(x-6,y-48);ctx.quadraticCurveTo(x-22,y-50,x-17,y-66);ctx.moveTo(x+6,y-48);ctx.quadraticCurveTo(x+22,y-50,x+17,y-66);ctx.stroke();ctx.lineWidth=1;
+  ctx.fillStyle="#efe8cc";ctx.beginPath();ctx.moveTo(x-10,y-52);ctx.lineTo(x+10,y-52);ctx.lineTo(x+4,y-33);ctx.lineTo(x-4,y-33);ctx.fill();
+  ctx.fillStyle="#2c1a0e";ctx.fillRect(x-6,y-48,4,4);ctx.fillRect(x+2,y-48,4,4);
+}
+// Всё, что лежит на земле: сквозь это можно ходить
+function drawSacredGround(ctx,sx,sy,level,ts){
+  if(level<2)return;
+  const R=level===2?105:140;
+  ctx.fillStyle=level===2?"#a8925a":"#8f7a4c";ctx.beginPath();ctx.ellipse(sx,sy+6,R,R*0.62,0,0,Math.PI*2);ctx.fill();
+  const n=level===2?14:22;for(let i=0;i<n;i++){const a=i/n*Math.PI*2;ctx.fillStyle=i%2?"#8a8a8a":"#a5a5a5";ctx.beginPath();ctx.ellipse(sx+Math.cos(a)*R,sy+6+Math.sin(a)*R*0.62,8,5,0,0,Math.PI*2);ctx.fill();}
+  if(level===3)for(let i=0;i<8;i++){const a=(i+0.5)/8*Math.PI*2,x=sx+Math.cos(a)*(R+18),y=sy+6+Math.sin(a)*(R+18)*0.62;
+    ctx.fillStyle="#3a2a18";ctx.beginPath();ctx.ellipse(x,y,15,8,0,0,Math.PI*2);ctx.fill();
+    for(let f=-1;f<=1;f++){const fh=11+4*Math.sin(ts*0.008+i*2+f*1.7);ctx.fillStyle=f?"#ff5500":"#ffbb00";ctx.beginPath();ctx.moveTo(x+f*6-4,y);ctx.lineTo(x+f*6,y-fh);ctx.lineTo(x+f*6+4,y);ctx.fill();}}
+}
+
+function hitTree(tree,particles){tree.health--;tree.chopAnim=10;const fell=tree.health<=0;if(fell){tree.chopped=true;tree.regrowTimer=0;}const n=fell?18:6;for(let i=0;i<n;i++)particles.push({x:tree.x,y:tree.y-20,vx:(Math.random()-0.5)*(fell?7:5),vy:-Math.random()*4-1,life:1,size:5+Math.random()*(fell?11:7),color:["#8b5a35","#2d6a4f","#c0956a"][Math.floor(Math.random()*3)],rot:Math.random()*Math.PI,rotV:(Math.random()-0.5)*0.25});return fell;}
+
+// Шаг лесоруба к точке с обходом деревьев и алтаря
+function walkJack(j,tx,ty,trees,altar,target,dt){
+  const k=dt/16.67,dist=Math.hypot(tx-j.x,ty-j.y)||1;let dx=(tx-j.x)/dist,dy=(ty-j.y)/dist;
+  const obstacles=trees.filter(t=>!t.chopped&&t!==target).map(t=>({x:t.x,y:t.y,r:46}));
+  const solids=altarSolids(altar);for(const o of solids.slice(target?0:1))obstacles.push({x:o.x,y:o.y,r:o.rx+20});
+  for(const o of obstacles){const ox=o.x-j.x,oy=o.y-j.y,od=Math.hypot(ox,oy);if(od>o.r||od<0.001||od>dist||ox*dx+oy*dy<=0)continue;
+    const side=(dx*oy-dy*ox)>0?-1:1,w=1.6*(1-od/o.r)+0.4;const px=-oy/od*side,py=ox/od*side;dx+=px*w;dy+=py*w;}
+  const len=Math.hypot(dx,dy)||1;dx/=len;dy/=len;
+  let nx=j.x+dx*JACK_SPEED*k,ny=j.y+dy*JACK_SPEED*k;
+  for(const t of trees){if(t.chopped)continue;const d=Math.hypot(nx-t.x,ny-t.y);if(d<28&&d>0.001){nx=t.x+(nx-t.x)*28/d;ny=t.y+(ny-t.y)*28/d;}}
+  [nx,ny]=pushOut(nx,ny,solids);
+  j.vx=nx-j.x;j.vy=ny-j.y;j.x=nx;j.y=ny;
+  j.facing=Math.abs(dx)>Math.abs(dy)?(dx>0?"right":"left"):(dy>0?"down":"up");
+  j.walkTimer+=dt;if(j.walkTimer>75){j.walkFrame++;j.walkTimer-=75;}
+}
+
+// Возвращает true, когда лесоруб донёс бревно до алтаря
+function updateJack(j,g,ts,dt){
+  const{trees,altar,particles,jacks}=g;
+  j.vx=0;j.vy=0;if(j.chopAnim>0)j.chopAnim-=dt*0.06;
+  if(j.carrying){
+    if(Math.hypot(j.x-altar.x,j.y-altar.y)<ALTAR_LEVELS[altar.level-1].range*0.7){j.carrying=false;return true;}
+    walkJack(j,altar.x,altar.y,trees,altar,null,dt);
+    return false;
+  }
+  const free=t=>!t.chopped&&!(t.grow<1);
+  if(!j.target||!free(j.target)){
+    const taken=new Set(jacks.filter(o=>o!==j).map(o=>o.target));
+    let best=null,bd=Infinity;for(const t of trees){if(!free(t)||taken.has(t))continue;const d=Math.hypot(t.x-j.x,t.y-j.y);if(d<bd){bd=d;best=t;}}
+    j.target=best;
+  }
+  const t=j.target;if(!t)return false;
+  if(Math.hypot(t.x-j.x,t.y-j.y)>JACK_REACH){walkJack(j,t.x,t.y,trees,altar,t,dt);return false;}
+  j.facing=j.x<t.x?"right":"left";
+  if(ts-j.lastChop>JACK_COOLDOWN){j.lastChop=ts;j.chopAnim=10;if(hitTree(t,particles)){j.carrying=true;j.target=null;}}
+  return false;
+}
+
 function ForestGame(){
   const canvasRef=useRef(null);
   const [logs,setLogs]=useState(0);
+  const [jackCount,setJackCount]=useState(0);
+  const [level,setLevel]=useState(1);
   const [donated,setDonated]=useState(0);
   const [logAnim,setLogAnim]=useState(0);
   const [donateAnim,setDonateAnim]=useState(0);
@@ -58,37 +186,58 @@ function ForestGame(){
     player:{x:(WORLD_W/2)*TILE,y:(WORLD_H/2)*TILE,vx:0,vy:0,facing:"down",walkFrame:0,walkTimer:0,chopAnim:0},
     trees:buildTrees(mulberry32(99)),tiles:buildWorld(mulberry32(7)),
     cam:{x:0,y:0},keys:{},logs:0,particles:[],droppedLogs:[],donateLogs:[],
-    lastChop:0,lastDonate:0,altar:{x:ALTAR_X,y:ALTAR_Y,donated:0,flare:0},
-    nearTree:false,nearAltar:false,touch:{active:false,wx:0,wy:0,cx:0,cy:0},ripples:[],
+    lastChop:0,lastDonate:0,altar:{x:ALTAR_X,y:ALTAR_Y,donated:0,flare:0,level:1},
+    nearTree:false,nearAltar:false,touch:{active:false,wx:0,wy:0,cx:0,cy:0},ripples:[],jacks:[],
   });
 
   useEffect(()=>{setIsMobile('ontouchstart' in window||navigator.maxTouchPoints>0);},[]);
   useEffect(()=>{const resize=()=>{const c=canvasRef.current;if(!c)return;c.width=window.innerWidth;c.height=window.innerHeight;};resize();window.addEventListener("resize",resize);return()=>window.removeEventListener("resize",resize);},[]);
   useEffect(()=>{
     const kd=e=>{
+      if(e.ctrlKey||e.metaKey||e.altKey)return; // не перехватываем Ctrl+W, Ctrl+S и т.п.
       // БЛОКИРУЕМ ВСЕ КЛАВИШИ УПРАВЛЕНИЯ, ЧТОБЫ НЕ ПРОИСХОДИЛА ПРОКРУТКА/ВВОД
-      const controlKeys = ["Space","ArrowUp","ArrowDown","ArrowLeft","ArrowRight","KeyW","KeyA","KeyS","KeyD","KeyE"];
+      const controlKeys = ["Space","ArrowUp","ArrowDown","ArrowLeft","ArrowRight","KeyW","KeyA","KeyS","KeyD","KeyE","KeyB","KeyU"];
       if(controlKeys.includes(e.code)){
         e.preventDefault();
       }
       G.current.keys[e.code]=true;
+      if(e.code==="KeyB"&&!e.repeat)handleBuy();
+      if(e.code==="KeyU"&&!e.repeat)handleUpgrade();
     };
     const ku=e=>{
       G.current.keys[e.code]=false;
     };
     window.addEventListener("keydown",kd);
     window.addEventListener("keyup",ku);
+    const reset=()=>{G.current.keys={};G.current.touch.active=false;};
+    window.addEventListener("blur",reset);
     return()=>{
       window.removeEventListener("keydown",kd);
       window.removeEventListener("keyup",ku);
+      window.removeEventListener("blur",reset);
     };
   },[]);
-  useEffect(()=>{const canvas=canvasRef.current;if(!canvas)return;const getPos=t=>{const rect=canvas.getBoundingClientRect(),sx=canvas.width/rect.width,sy=canvas.height/rect.height,cx=(t.clientX-rect.left)*sx,cy=(t.clientY-rect.top)*sy,g=G.current;return{cx,cy,wx:cx+g.cam.x,wy:cy+g.cam.y};};const onStart=e=>{e.preventDefault();const p=getPos(e.touches[0]);const g=G.current;g.touch={active:true,...p};g.ripples.push({cx:p.cx,cy:p.cy,radius:4,life:1});};const onMove=e=>{e.preventDefault();const p=getPos(e.touches[0]);G.current.touch={active:true,...p};};const onEnd=e=>{e.preventDefault();G.current.touch.active=false;};canvas.addEventListener("touchstart",onStart,{passive:false});canvas.addEventListener("touchmove",onMove,{passive:false});canvas.addEventListener("touchend",onEnd,{passive:false});canvas.addEventListener("touchcancel",onEnd,{passive:false});return()=>{canvas.removeEventListener("touchstart",onStart);canvas.removeEventListener("touchmove",onMove);canvas.removeEventListener("touchend",onEnd);canvas.removeEventListener("touchcancel",onEnd);};},[]);
+  useEffect(()=>{const canvas=canvasRef.current;if(!canvas)return;const getPos=t=>{const rect=canvas.getBoundingClientRect(),sx=canvas.width/rect.width,sy=canvas.height/rect.height,cx=(t.clientX-rect.left)*sx,cy=(t.clientY-rect.top)*sy,g=G.current;return{cx,cy,wx:cx+g.cam.x,wy:cy+g.cam.y};};let finger=null;const onStart=e=>{e.preventDefault();if(e.touches.length>1&&G.current.touch.active)return;finger=e.changedTouches[0].identifier;const p=getPos(e.changedTouches[0]);const g=G.current;g.touch={active:true,...p};g.ripples.push({cx:p.cx,cy:p.cy,radius:4,life:1});};const onMove=e=>{e.preventDefault();const t=Array.from(e.touches).find(t=>t.identifier===finger);if(!t)return;const p=getPos(t);G.current.touch={active:true,...p};};const onEnd=e=>{e.preventDefault();if(Array.from(e.changedTouches).some(t=>t.identifier===finger))G.current.touch.active=false;};canvas.addEventListener("touchstart",onStart,{passive:false});canvas.addEventListener("touchmove",onMove,{passive:false});canvas.addEventListener("touchend",onEnd,{passive:false});canvas.addEventListener("touchcancel",onEnd,{passive:false});return()=>{canvas.removeEventListener("touchstart",onStart);canvas.removeEventListener("touchmove",onMove);canvas.removeEventListener("touchend",onEnd);canvas.removeEventListener("touchcancel",onEnd);};},[]);
 
   // БАГ 1 ИСПРАВЛЕН: заменён Date.now() на performance.now() — та же временная база,
   // что и у rAF-таймстампа ts в игровом цикле (~мс с загрузки страницы).
   // Раньше Date.now() (~1.75×10¹²) и ts (~5000) были несовместимы:
   // после клика кнопки клавиатурный донат блокировался навсегда.
+  const handleBuy=()=>{
+    const g=G.current,n=g.jacks.length,price=jackPrice(n);
+    if(!g.nearAltar||n>=JACK_MAX||g.altar.donated<price)return;
+    g.altar.donated-=price;setDonated(g.altar.donated);
+    g.jacks.push({x:g.altar.x-60+n*30,y:g.altar.y+60,vx:0,vy:0,facing:"down",walkFrame:0,walkTimer:0,chopAnim:0,lastChop:0,target:null,carrying:false,shirt:JACK_SHIRTS[n%JACK_SHIRTS.length]});
+    setJackCount(g.jacks.length);
+  };
+
+  const handleUpgrade=()=>{
+    const g=G.current,next=ALTAR_LEVELS[g.altar.level];
+    if(!g.nearAltar||!next||g.altar.donated<next.cost)return;
+    g.altar.donated-=next.cost;setDonated(g.altar.donated);
+    g.altar.level++;setLevel(g.altar.level);g.altar.flare=1;
+  };
+
   const handleDonate=()=>{
     const g = G.current;
     const now = performance.now();
@@ -105,57 +254,75 @@ function ForestGame(){
     // что после Math.min(...,50) всегда выдавало dt=50мс.
     // Теперь первый кадр получает корректные 16мс (один кадр при 60fps).
     let lastT=null;
-    const doChop=(nearest,ts,g,player,particles,droppedLogs)=>{g.lastChop=ts;nearest.health--;nearest.chopAnim=10;player.chopAnim=10;player.facing=player.x<nearest.x?"right":"left";for(let i=0;i<6;i++)particles.push({x:nearest.x,y:nearest.y-20,vx:(Math.random()-0.5)*5,vy:-Math.random()*4-1,life:1,size:5+Math.random()*7,color:Math.random()>0.5?"#8b5a35":"#2d6a4f",rot:Math.random()*Math.PI,rotV:(Math.random()-0.5)*0.2});if(nearest.health<=0){nearest.chopped=true;g.logs++;setLogs(g.logs);setLogAnim(a=>a+1);droppedLogs.push({x:nearest.x,y:nearest.y-10,rot:(Math.random()-0.5)*0.8,life:1});for(let i=0;i<14;i++)particles.push({x:nearest.x,y:nearest.y-20,vx:(Math.random()-0.5)*7,vy:-Math.random()*5-2,life:1,size:6+Math.random()*10,color:["#8b5a35","#2d6a4f","#52b788","#c0956a"][Math.floor(Math.random()*4)],rot:Math.random()*Math.PI,rotV:(Math.random()-0.5)*0.3});}};
+    const doChop=(nearest,ts,g,player,particles,droppedLogs)=>{g.lastChop=ts;nearest.health--;nearest.chopAnim=10;player.chopAnim=10;player.facing=player.x<nearest.x?"right":"left";for(let i=0;i<6;i++)particles.push({x:nearest.x,y:nearest.y-20,vx:(Math.random()-0.5)*5,vy:-Math.random()*4-1,life:1,size:5+Math.random()*7,color:Math.random()>0.5?"#8b5a35":"#2d6a4f",rot:Math.random()*Math.PI,rotV:(Math.random()-0.5)*0.2});if(nearest.health<=0){nearest.chopped=true;nearest.regrowTimer=0;g.logs++;setLogs(g.logs);setLogAnim(a=>a+1);droppedLogs.push({x:nearest.x,y:nearest.y-10,rot:(Math.random()-0.5)*0.8,life:1});for(let i=0;i<14;i++)particles.push({x:nearest.x,y:nearest.y-20,vx:(Math.random()-0.5)*7,vy:-Math.random()*5-2,life:1,size:6+Math.random()*10,color:["#8b5a35","#2d6a4f","#52b788","#c0956a"][Math.floor(Math.random()*4)],rot:Math.random()*Math.PI,rotV:(Math.random()-0.5)*0.3});}};
     const loop=ts=>{
       // БАГ 5 (продолжение): используем 16мс для первого кадра вместо случайного большого значения
       const dt=lastT===null?16:Math.min(ts-lastT,50);lastT=ts;
+      const k=dt/16.67; // 1 при 60fps, 0.5 при 120fps
       const g=G.current;const{player,trees,tiles,particles,droppedLogs,donateLogs,keys,touch,ripples,altar}=g;
       const W=canvas.width,H=canvas.height;
       let dx=0,dy=0;
+      if(touch.active){touch.wx=touch.cx+g.cam.x;touch.wy=touch.cy+g.cam.y;}
       if(keys["ArrowLeft"]||keys["KeyA"]){dx-=1;player.facing="left";}
       if(keys["ArrowRight"]||keys["KeyD"]){dx+=1;player.facing="right";}
       if(keys["ArrowUp"]||keys["KeyW"]){dy-=1;player.facing="up";}
       if(keys["ArrowDown"]||keys["KeyS"]){dy+=1;player.facing="down";}
+      if(dx&&dy){dx*=Math.SQRT1_2;dy*=Math.SQRT1_2;} // только для клавиатуры
       if(touch.active){const tdx=touch.wx-player.x,tdy=touch.wy-player.y,td=Math.sqrt(tdx*tdx+tdy*tdy);if(td>18){if(!dx&&!dy){dx=tdx/td;dy=tdy/td;}if(Math.abs(tdx)>Math.abs(tdy))player.facing=tdx>0?"right":"left";else player.facing=tdy>0?"down":"up";}}
-      if(dx&&dy){dx*=0.707;dy*=0.707;}
-      if(dx||dy){player.walkTimer+=dt;if(player.walkTimer>85){player.walkFrame++;player.walkTimer=0;}}
+      if(dx||dy){player.walkTimer+=dt;if(player.walkTimer>65){player.walkFrame++;player.walkTimer-=65;}}
       player.vx=dx*SPEED;player.vy=dy*SPEED;
-      let nx=player.x+player.vx,ny=player.y+player.vy;
+      let nx=player.x+player.vx*k,ny=player.y+player.vy*k;
       nx=Math.max(20,Math.min(nx,WORLD_W*TILE-20));ny=Math.max(20,Math.min(ny,WORLD_H*TILE-20));
       // БАГ 2 ИСПРАВЛЕН: добавлена защита от деления на ноль.
       // При dd===0 выражение 28/dd=Infinity, и координаты игрока становились NaN.
       for(const t of trees){if(t.chopped)continue;const dd=Math.sqrt((nx-t.x)**2+(ny-t.y)**2);if(dd<28&&dd>0.001){const s=28/dd;nx=t.x+(nx-t.x)*s;ny=t.y+(ny-t.y)*s;}}
+      [nx,ny]=pushOut(nx,ny,altarSolids(altar));
       player.x=nx;player.y=ny;
-      const adx=player.x-altar.x,ady=player.y-altar.y,altarDist=Math.sqrt(adx*adx+ady*ady),nowNearAltar=altarDist<DONATE_RANGE;
+      for(const t of trees){
+        if(t.chopped){
+          t.regrowTimer+=dt;
+          // не вырастаем прямо на игроке: ждём, пока он отойдёт
+          if(t.regrowTimer>=REGROW_MS&&[player,...g.jacks].every(c=>Math.hypot(c.x-t.x,c.y-t.y)>REGROW_SAFE_DIST)){t.chopped=false;t.health=t.maxHealth;t.chopAnim=0;t.grow=0;}
+        }else if(t.grow<1)t.grow=Math.min(1,t.grow+dt/GROW_MS);
+      }
+      const adx=player.x-altar.x,ady=player.y-altar.y,altarDist=Math.sqrt(adx*adx+ady*ady),range=ALTAR_LEVELS[altar.level-1].range,nowNearAltar=altarDist<range;
       if(g.nearAltar!==nowNearAltar){g.nearAltar=nowNearAltar;setNearAltar(nowNearAltar);}
       let nearest=null,nearD=Infinity;
-      for(const t of trees){if(t.chopped)continue;const dd=Math.sqrt((player.x-t.x)**2+(player.y-t.y)**2);if(dd<CHOP_RANGE&&dd<nearD){nearD=dd;nearest=t;}}
+      for(const t of trees){if(t.chopped||t.grow<1)continue;const dd=Math.sqrt((player.x-t.x)**2+(player.y-t.y)**2);if(dd<CHOP_RANGE&&dd<nearD){nearD=dd;nearest=t;}}
       if(g.nearTree!==!!nearest){g.nearTree=!!nearest;setNearTree(!!nearest);}
       if((keys["Space"]||keys["KeyE"])&&nowNearAltar&&g.logs>0&&ts-g.lastDonate>800){g.lastDonate=ts;triggerDonate(g,setLogs,setDonated,setDonateAnim);}
-      else if(touch.active&&nowNearAltar&&g.logs>0&&ts-g.lastDonate>800&&altarDist<DONATE_RANGE*0.7){g.lastDonate=ts;triggerDonate(g,setLogs,setDonated,setDonateAnim);}
+      else if(touch.active&&nowNearAltar&&g.logs>0&&ts-g.lastDonate>800&&altarDist<range*0.7){g.lastDonate=ts;triggerDonate(g,setLogs,setDonated,setDonateAnim);}
       else if((keys["Space"]||keys["KeyE"])&&nearest&&ts-g.lastChop>CHOP_COOLDOWN){doChop(nearest,ts,g,player,particles,droppedLogs);}
       else if(touch.active&&nearest&&!nowNearAltar&&ts-g.lastChop>CHOP_COOLDOWN){doChop(nearest,ts,g,player,particles,droppedLogs);}
+      for(const j of g.jacks){
+        if(updateJack(j,g,ts,dt)){
+          altar.donated++;setDonated(altar.donated);setDonateAnim(a=>a+1);
+          donateLogs.push({sx:j.x,sy:j.y-10,progress:0,delay:0,rot:(Math.random()-0.5)*1.2,height:55+Math.random()*40});
+        }
+      }
       altar.flare=Math.max(0,altar.flare-dt*0.0008);
       for(let i=donateLogs.length-1;i>=0;i--){const dl=donateLogs[i];if(dl.delay>0){dl.delay-=dt;continue;}dl.progress+=dt*0.0012;if(dl.progress>=1){donateLogs.splice(i,1);altar.flare=Math.min(1,altar.flare+0.25);for(let j=0;j<8;j++)particles.push({x:altar.x,y:altar.y-20,vx:(Math.random()-0.5)*6,vy:-Math.random()*5-2,life:1,size:4+Math.random()*6,color:["#ff8800","#ffcc00","#ff4400"][Math.floor(Math.random()*3)],rot:0,rotV:(Math.random()-0.5)*0.3});continue;}}
       if(player.chopAnim>0)player.chopAnim-=dt*0.06;
       for(const t of trees)if(t.chopAnim>0)t.chopAnim-=dt*0.06;
-      for(let i=particles.length-1;i>=0;i--){const p=particles[i];p.x+=p.vx;p.y+=p.vy;p.vy+=0.18;p.rot+=p.rotV;p.life-=dt/700;if(p.life<=0)particles.splice(i,1);}
+      for(let i=particles.length-1;i>=0;i--){const p=particles[i];p.x+=p.vx*k;p.y+=p.vy*k;p.vy+=0.18*k;p.rot+=p.rotV*k;p.life-=dt/700;if(p.life<=0)particles.splice(i,1);}
       for(let i=droppedLogs.length-1;i>=0;i--){droppedLogs[i].life-=dt/1200;if(droppedLogs[i].life<=0)droppedLogs.splice(i,1);}
       // БАГ 3 (продолжение): обновление рипплов теперь в фазе обновления, а не рисования
       updateRipples(ripples,dt);
       // БАГ 4 ИСПРАВЛЕН: камера теперь не зависит от частоты кадров.
       // Старый коэффициент 0.1 давал разную скорость при 30fps и 60fps.
       // Новая формула нормирует lerp к целевым 16.67мс (60fps).
-      const camLerp=1-Math.pow(0.9,dt/16.67);
+      const camLerp=g.camReady?1-Math.pow(0.9,k):1;g.camReady=true;
       g.cam.x+=(player.x-W/2-g.cam.x)*camLerp;g.cam.y+=(player.y-H/2-g.cam.y)*camLerp;
-      g.cam.x=Math.max(0,Math.min(g.cam.x,WORLD_W*TILE-W));g.cam.y=Math.max(0,Math.min(g.cam.y,WORLD_H*TILE-H));
+      const clampCam=(v,world,view)=>view>=world?(world-view)/2:Math.max(0,Math.min(v,world-view));
+      g.cam.x=clampCam(g.cam.x,WORLD_W*TILE,W);g.cam.y=clampCam(g.cam.y,WORLD_H*TILE,H);
       const camX=g.cam.x,camY=g.cam.y;
       ctx.clearRect(0,0,W,H);
       drawGrass(ctx,tiles,camX,camY,W,H);
       if(touch.active&&(Math.abs(touch.wx-player.x)>18||Math.abs(touch.wy-player.y)>18)){ctx.fillStyle="rgba(255,240,80,0.7)";drawTargetMarker(ctx,touch.wx-camX,touch.wy-camY,ts);}
-      if(nowNearAltar){const pulse=0.3+0.2*Math.sin(ts*0.004);ctx.strokeStyle=`rgba(255,160,0,${pulse})`;ctx.lineWidth=2;ctx.setLineDash([6,6]);ctx.beginPath();ctx.arc(altar.x-camX,altar.y-camY,DONATE_RANGE,0,Math.PI*2);ctx.stroke();ctx.setLineDash([]);ctx.lineWidth=1;}
-      const renderList=[...trees.map(t=>({k:"tree",t,y:t.y})),{k:"altar",y:altar.y+10},{k:"player",y:player.y}].sort((a,b)=>a.y-b.y);
-      for(const ro of renderList){if(ro.k==="tree"){const t=ro.t,sx=t.x-camX,sy=t.y-camY;if(sx>-120&&sx<W+120&&sy>-180&&sy<H+60)drawTree(ctx,t,camX,camY);}else if(ro.k==="altar"){drawAltar(ctx,altar,camX,camY,ts);}else{drawPlayer(ctx,player.x-camX,player.y-camY,player);}}
+      if(nowNearAltar){const pulse=0.3+0.2*Math.sin(ts*0.004);ctx.strokeStyle=`rgba(255,160,0,${pulse})`;ctx.lineWidth=2;ctx.setLineDash([6,6]);ctx.beginPath();ctx.arc(altar.x-camX,altar.y-camY,range,0,Math.PI*2);ctx.stroke();ctx.setLineDash([]);ctx.lineWidth=1;}
+      drawSacredGround(ctx,altar.x-camX,altar.y-camY,altar.level,ts);
+      const renderList=[...trees.map(t=>({k:"tree",t,y:t.y})),{k:"altar",y:altar.y+10},...ALTAR_PROPS[altar.level-1].map(o=>({k:"prop",o,y:altar.y+o.y-8})),{k:"player",y:player.y},...g.jacks.map(j=>({k:"jack",j,y:j.y}))].sort((a,b)=>a.y-b.y);
+      for(const ro of renderList){if(ro.k==="tree"){const t=ro.t,sx=t.x-camX,sy=t.y-camY;if(sx>-120&&sx<W+120&&sy>-180&&sy<H+60)drawTree(ctx,t,camX,camY);}else if(ro.k==="altar"){drawAltar(ctx,altar,camX,camY,ts);}else if(ro.k==="prop"){drawProp(ctx,ro.o,altar.x+ro.o.x-camX,altar.y+ro.o.y-camY,ts);}else if(ro.k==="jack"){const j=ro.j;drawPlayer(ctx,j.x-camX,j.y-camY,j);if(j.carrying)drawLog(ctx,j.x-camX,j.y-camY-36,0);}else{player.rank=altar.level;drawPlayer(ctx,player.x-camX,player.y-camY,player);}}
       for(const dl of droppedLogs){const t=1-dl.life,x=dl.x-camX+t*80,y=dl.y-camY-Math.sin(t*Math.PI)*50;ctx.globalAlpha=dl.life;const sc=0.5+dl.life*0.5;ctx.save();ctx.translate(x,y);ctx.scale(sc,sc);drawLog(ctx,0,0,dl.rot);ctx.restore();ctx.globalAlpha=1;}
       for(const dl of donateLogs){if(dl.delay>0)continue;const t=dl.progress,lx=dl.sx+(altar.x-dl.sx)*t,ly=(dl.sy+(altar.y-24-dl.sy)*t)-Math.sin(t*Math.PI)*dl.height,alpha=t>0.75?(1-t)*4:1;ctx.globalAlpha=Math.max(0,alpha);const sc=0.55+0.1*(1-t);ctx.save();ctx.translate(lx-camX,ly-camY);ctx.scale(sc,sc);drawLog(ctx,0,0,dl.rot+t*3);ctx.restore();ctx.globalAlpha=1;}
       for(const p of particles){ctx.save();ctx.globalAlpha=p.life*0.85;ctx.translate(p.x-camX,p.y-camY);ctx.rotate(p.rot);ctx.fillStyle=p.color;ctx.fillRect(-p.size/2,-p.size/2,p.size,p.size);ctx.restore();}ctx.globalAlpha=1;
@@ -181,16 +348,18 @@ function ForestGame(){
       `}</style>
       <canvas ref={canvasRef} style={{display:"block",width:"100%",height:"100%",imageRendering:"pixelated"}}/>
       <BackpackUI logs={logs} logAnim={logAnim}/>
-      <DonatedUI donated={donated} donateAnim={donateAnim}/>
-      {nearAltar&&logs>0&&(<button onClick={handleDonate} style={{position:"absolute",bottom:80,left:"50%",transform:"translateX(-50%)",background:"linear-gradient(180deg,#ff9500,#cc5500)",border:"3px solid #ffcc00",borderRadius:10,padding:"12px 24px",color:"#fff5e0",fontSize:isMobile?9:8,cursor:"pointer",fontFamily:"'Press Start 2P',monospace",boxShadow:"0 4px 20px rgba(255,120,0,0.5)",animation:"donateBtn 1s ease-in-out infinite",whiteSpace:"nowrap"}}>🔥 Пожертвовать все бревна</button>)}
-      {nearAltar&&logs===0&&(<div style={{position:"absolute",bottom:80,left:"50%",transform:"translateX(-50%)",background:"rgba(0,0,0,0.65)",border:"2px solid rgba(255,160,0,0.3)",borderRadius:8,padding:"10px 18px",color:"rgba(255,200,100,0.6)",fontSize:8,whiteSpace:"nowrap"}}>🔥 Алтарь рядом — нет бревен</div>)}
+      <DonatedUI level={level} donated={donated} donateAnim={donateAnim}/>
+      {nearAltar&&logs>0&&(<button onClick={handleDonate} style={{position:"absolute",bottom:72,left:"50%",transform:"translateX(-50%)",background:"linear-gradient(180deg,#ff9500,#cc5500)",border:"3px solid #ffcc00",borderRadius:10,padding:"12px 24px",color:"#fff5e0",fontSize:isMobile?9:8,cursor:"pointer",fontFamily:"'Press Start 2P',monospace",boxShadow:"0 4px 20px rgba(255,120,0,0.5)",animation:"donateBtn 1s ease-in-out infinite",whiteSpace:"nowrap"}}>🔥 Пожертвовать все бревна</button>)}
+      {nearAltar&&logs===0&&(<div style={{position:"absolute",bottom:72,left:"50%",transform:"translateX(-50%)",background:"rgba(0,0,0,0.65)",border:"2px solid rgba(255,160,0,0.3)",borderRadius:8,padding:"10px 18px",color:"rgba(255,200,100,0.6)",fontSize:8,whiteSpace:"nowrap"}}>🔥 Алтарь рядом — нет бревен</div>)}
+      {nearAltar&&(<button onClick={e=>{e.currentTarget.blur();handleBuy();}} disabled={jackCount>=JACK_MAX||donated<jackPrice(jackCount)} style={{position:"absolute",bottom:122,left:"50%",transform:"translateX(-50%)",background:"#3a2410",border:"3px solid #c0956a",borderRadius:10,padding:"10px 16px",color:"#f5d89a",fontSize:8,fontFamily:"'Press Start 2P',monospace",whiteSpace:"nowrap",cursor:"pointer",opacity:jackCount>=JACK_MAX||donated<jackPrice(jackCount)?0.5:1}}>{jackCount>=JACK_MAX?`🪓 Лесорубы: ${JACK_MAX}/${JACK_MAX}`:`🪓 Лесоруб за ${jackPrice(jackCount)} 🪵 (${jackCount}/${JACK_MAX})${isMobile?"":" · B"}`}</button>)}
+      {nearAltar&&(()=>{const next=ALTAR_LEVELS[level],off=!next||donated<next.cost;return(<button onClick={e=>{e.currentTarget.blur();handleUpgrade();}} disabled={off} style={{position:"absolute",bottom:170,left:"50%",transform:"translateX(-50%)",background:"#2b1a2e",border:"3px solid #b07cc6",borderRadius:10,padding:"10px 16px",color:"#f0ddf5",fontSize:8,fontFamily:"'Press Start 2P',monospace",whiteSpace:"nowrap",cursor:"pointer",opacity:off?0.5:1}}>{next?`🗿 ${next.name} за ${next.cost} 🪵${isMobile?"":" · U"}`:"🗿 Капище: высший уровень"}</button>);})()}
       <HintBar isMobile={isMobile} nearTree={nearTree} nearAltar={nearAltar} logs={logs}/>
     </div>
   );
 }
 
 function BackpackUI({logs,logAnim}){const[popping,setPopping]=useState(false);const prev=useRef(logAnim);useEffect(()=>{if(logAnim!==prev.current){prev.current=logAnim;setPopping(true);const t=setTimeout(()=>setPopping(false),500);return()=>clearTimeout(t);}},[logAnim]);return(<div className={popping?"log-glow":""} style={{position:"absolute",top:16,right:16,background:"rgba(20,12,4,0.92)",border:`2.5px solid ${popping?"#ffe050":"#7a4a1e"}`,borderRadius:12,padding:"11px 16px",color:"#f5d89a",transition:"border-color 0.3s",minWidth:100,boxShadow:"0 4px 20px rgba(0,0,0,0.5)"}}><div style={{fontSize:8,opacity:0.65,marginBottom:7,letterSpacing:1}}>🎒 РЮКЗАК</div><div className={popping?"log-pop":""} style={{display:"flex",alignItems:"center",gap:10}}><svg width={30} height={20} viewBox="0 0 32 22"><rect x={2} y={5} width={28} height={12} rx={2} fill="#6b4226"/><rect x={4} y={6} width={24} height={10} rx={1} fill="#8b5a35"/><ellipse cx={3} cy={11} rx={3} ry={8} fill="#c0956a"/><ellipse cx={3} cy={11} rx={2} ry={5} fill="#a07040"/><ellipse cx={29} cy={11} rx={3} ry={8} fill="#c0956a"/><ellipse cx={29} cy={11} rx={2} ry={5} fill="#a07040"/></svg><span style={{fontSize:22,color:"#f5d89a",lineHeight:1}}>×{logs}</span></div>{popping&&<div key={logAnim} style={{position:"absolute",top:-20,right:10,color:"#ffe050",fontSize:9,animation:"fadeUp 0.6s ease-out forwards",pointerEvents:"none"}}>+1</div>}</div>);}
-function DonatedUI({donated,donateAnim}){const[popping,setPopping]=useState(false);const prev=useRef(donateAnim);useEffect(()=>{if(donateAnim!==prev.current){prev.current=donateAnim;setPopping(true);const t=setTimeout(()=>setPopping(false),700);return()=>clearTimeout(t);}},[donateAnim]);return(<div className={popping?"fire-glow":""} style={{position:"absolute",top:16,left:16,background:"rgba(20,8,0,0.92)",border:`2.5px solid ${popping?"#ffaa00":"#6b3a00"}`,borderRadius:12,padding:"11px 16px",color:"#ffd090",transition:"border-color 0.3s",minWidth:100,boxShadow:"0 4px 20px rgba(0,0,0,0.5)"}}><div style={{fontSize:8,opacity:0.65,marginBottom:7,letterSpacing:1}}>🔥 АЛТАРЬ</div><div style={{display:"flex",alignItems:"center",gap:8}}><span style={{fontSize:18}}>🪵</span><span style={{fontSize:22,color:"#ffd090",lineHeight:1}}>×{donated}</span></div>{popping&&<div key={donateAnim} style={{position:"absolute",top:-22,left:10,color:"#ffaa00",fontSize:9,animation:"fadeUp 0.7s ease-out forwards",pointerEvents:"none"}}>🔥</div>}</div>);}
+function DonatedUI({level,donated,donateAnim}){const[popping,setPopping]=useState(false);const prev=useRef(donateAnim);useEffect(()=>{if(donateAnim!==prev.current){prev.current=donateAnim;setPopping(true);const t=setTimeout(()=>setPopping(false),700);return()=>clearTimeout(t);}},[donateAnim]);return(<div className={popping?"fire-glow":""} style={{position:"absolute",top:16,left:16,background:"rgba(20,8,0,0.92)",border:`2.5px solid ${popping?"#ffaa00":"#6b3a00"}`,borderRadius:12,padding:"11px 16px",color:"#ffd090",transition:"border-color 0.3s",minWidth:100,boxShadow:"0 4px 20px rgba(0,0,0,0.5)"}}><div style={{fontSize:8,opacity:0.65,marginBottom:7,letterSpacing:1}}>🔥 {ALTAR_LEVELS[level-1].name.toUpperCase()} {level}</div><div style={{display:"flex",alignItems:"center",gap:8}}><span style={{fontSize:18}}>🪵</span><span style={{fontSize:22,color:"#ffd090",lineHeight:1}}>×{donated}</span></div>{popping&&<div key={donateAnim} style={{position:"absolute",top:-22,left:10,color:"#ffaa00",fontSize:9,animation:"fadeUp 0.7s ease-out forwards",pointerEvents:"none"}}>🔥</div>}</div>);}
 function HintBar({isMobile,nearTree,nearAltar,logs}){let msg;if(nearAltar&&logs>0)msg=isMobile?"👆 Жми кнопку — пожертвовать":"E / Пробел — пожертвовать";else if(nearTree)msg="🪓 Дерево рядом!";else if(isMobile)msg="👆 Тап и держи — идти и рубить";else msg="WASD двигаться · E/Пробел рубить";const accent=nearAltar&&logs>0;return(<div style={{position:"absolute",bottom:16,left:"50%",transform:"translateX(-50%)",background:"rgba(0,0,0,0.65)",border:`1px solid ${accent?"rgba(255,150,0,0.4)":"rgba(255,255,255,0.1)"}`,borderRadius:6,padding:"8px 16px",color:accent?"#ffcc60":"rgba(255,255,255,0.6)",fontSize:7,whiteSpace:"nowrap",pointerEvents:"none",transition:"color 0.3s,border-color 0.3s"}}>{msg}</div>);}
 
 ReactDOM.createRoot(document.getElementById('root')).render(<ForestGame/>);
