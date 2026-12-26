@@ -33,6 +33,8 @@ const ALTAR_PROPS=[
   [{type:"idol",x:-60,y:-30,h:70},{type:"idol",x:60,y:-30,h:70},{type:"stone",x:-90,y:22},{type:"stone",x:90,y:22}],
   [{type:"idol",x:0,y:-52,h:128},{type:"idol",x:-80,y:-30,h:88},{type:"idol",x:80,y:-30,h:88},{type:"skull",x:-108,y:36},{type:"skull",x:108,y:36},{type:"stone",x:-58,y:72},{type:"stone",x:58,y:72}],
 ];
+// Избушка появляется у лесоруба после HUT_LOGS доставленных брёвен
+const HUT_LOGS=10,HUT_ALTAR_DIST=380,HUT_TREE_DIST=110,HUT_HUT_DIST=170,HUT_CHAR_DIST=150;
 const ALTAR_TX=10,ALTAR_TY=8;
 const ALTAR_X=ALTAR_TX*TILE+TILE/2,ALTAR_Y=ALTAR_TY*TILE+TILE/2;
 
@@ -94,7 +96,7 @@ function drawTargetMarker(ctx,cx,cy,ts){const pulse=0.5+0.5*Math.sin(ts*0.012),s
 function triggerDonate(g,setLogs,setDonated,setDonateAnim){const count=g.logs;if(count===0)return;g.logs=0;setLogs(0);g.altar.donated+=count;setDonated(g.altar.donated);setDonateAnim(a=>a+1);g.altar.flare=Math.min(1,g.altar.flare+count*0.35);for(let i=0;i<count;i++){g.donateLogs.push({sx:g.player.x,sy:g.player.y-10,progress:0,delay:i*180,rot:(Math.random()-0.5)*1.2,height:55+Math.random()*40});}}
 
 // Твёрдые зоны алтаря в координатах центра персонажа (ноги ниже центра, отсюда сдвиг по y)
-function altarSolids(a){return[{x:a.x,y:a.y+ALTAR_HIT_DY,rx:ALTAR_HIT_RX,ry:ALTAR_HIT_RY},...ALTAR_PROPS[a.level-1].map(o=>({x:a.x+o.x,y:a.y+o.y-16,rx:o.type==="idol"?(o.h>100?28:20):16,ry:13}))];}
+function altarSolids(a){return[{x:a.x,y:a.y+ALTAR_HIT_DY,rx:ALTAR_HIT_RX,ry:ALTAR_HIT_RY},...ALTAR_PROPS[a.level-1].map(o=>({x:a.x+o.x,y:a.y+o.y-16,rx:o.type==="idol"?(o.h>100?28:20):16,ry:13})),...(a.huts||[]).map(hutSolid)];}
 function pushOut(x,y,solids){for(const o of solids){const hx=(x-o.x)/o.rx,hy=(y-o.y)/o.ry,d=Math.hypot(hx,hy);if(d<1&&d>0.001){x=o.x+(hx/d)*o.rx;y=o.y+(hy/d)*o.ry;}}return[x,y];}
 
 function drawIdol(ctx,x,y,h,ts,phase){
@@ -128,6 +130,32 @@ function drawSacredGround(ctx,sx,sy,level,ts){
   if(level===3)for(let i=0;i<8;i++){const a=(i+0.5)/8*Math.PI*2,x=sx+Math.cos(a)*(R+18),y=sy+6+Math.sin(a)*(R+18)*0.62;
     ctx.fillStyle="#3a2a18";ctx.beginPath();ctx.ellipse(x,y,15,8,0,0,Math.PI*2);ctx.fill();
     for(let f=-1;f<=1;f++){const fh=11+4*Math.sin(ts*0.008+i*2+f*1.7);ctx.fillStyle=f?"#ff5500":"#ffbb00";ctx.beginPath();ctx.moveTo(x+f*6-4,y);ctx.lineTo(x+f*6,y-fh);ctx.lineTo(x+f*6+4,y);ctx.fill();}}
+}
+
+// Случайное свободное место под избушку (null, если не нашлось)
+function findHutSpot(g){
+  const far=(x,y,list,d)=>list.every(o=>Math.hypot(o.x-x,o.y-y)>=d);
+  for(let i=0;i<500;i++){
+    const x=90+Math.random()*(WORLD_W*TILE-180),y=130+Math.random()*(WORLD_H*TILE-200);
+    // деревья учитываются все, включая пни: они отрастут
+    if(far(x,y,[g.altar],HUT_ALTAR_DIST)&&far(x,y,g.trees,HUT_TREE_DIST)&&far(x,y,g.huts,HUT_HUT_DIST)&&far(x,y,[g.player,...g.jacks],HUT_CHAR_DIST))return{x,y};
+  }
+  return null;
+}
+const hutSolid=h=>({x:h.x,y:h.y-16,rx:52,ry:30});
+
+function drawHut(ctx,hut,x,y){
+  ctx.fillStyle="rgba(0,0,0,0.25)";ctx.beginPath();ctx.ellipse(x,y+2,50,11,0,0,Math.PI*2);ctx.fill();
+  // сруб из брёвен с торцами по углам
+  for(let i=0;i<5;i++){const by=y-10-i*9;ctx.fillStyle=i%2?"#7a4a22":"#8b5a35";ctx.fillRect(x-38,by,76,9);ctx.fillStyle="#4a2a10";ctx.fillRect(x-38,by+8,76,1);
+    for(const cx of[x-40,x+40]){ctx.fillStyle="#c0956a";ctx.beginPath();ctx.arc(cx,by+5,4.5,0,Math.PI*2);ctx.fill();ctx.fillStyle="#8b5a35";ctx.beginPath();ctx.arc(cx,by+5,2,0,Math.PI*2);ctx.fill();}}
+  // дверь цвета рубахи хозяина и окошко со ставнями
+  ctx.fillStyle="#2c1a0e";ctx.fillRect(x-24,y-33,20,32);ctx.fillStyle=hut.color;ctx.fillRect(x-22,y-31,16,30);ctx.fillStyle="#f5c542";ctx.fillRect(x-10,y-17,3,3);
+  ctx.fillStyle="#2c1a0e";ctx.fillRect(x+8,y-31,20,16);ctx.fillStyle="#ffd36b";ctx.fillRect(x+11,y-28,14,10);ctx.fillStyle=hut.color;ctx.fillRect(x+4,y-31,4,16);ctx.fillRect(x+28,y-31,4,16);
+  // соломенная крыша
+  ctx.fillStyle="#b8913f";ctx.beginPath();ctx.moveTo(x-52,y-43);ctx.lineTo(x,y-84);ctx.lineTo(x+52,y-43);ctx.fill();
+  ctx.strokeStyle="#8f6e2a";ctx.lineWidth=2;for(let i=-40;i<=40;i+=10){ctx.beginPath();ctx.moveTo(x+i*0.25,y-76+Math.abs(i)*0.55);ctx.lineTo(x+i,y-45);ctx.stroke();}ctx.lineWidth=1;
+  ctx.fillStyle="#6b4226";ctx.fillRect(x-52,y-46,104,5);
 }
 
 function hitTree(tree,particles){tree.health--;tree.chopAnim=10;const fell=tree.health<=0;if(fell){tree.chopped=true;tree.regrowTimer=0;}const n=fell?18:6;for(let i=0;i<n;i++)particles.push({x:tree.x,y:tree.y-20,vx:(Math.random()-0.5)*(fell?7:5),vy:-Math.random()*4-1,life:1,size:5+Math.random()*(fell?11:7),color:["#8b5a35","#2d6a4f","#c0956a"][Math.floor(Math.random()*3)],rot:Math.random()*Math.PI,rotV:(Math.random()-0.5)*0.25});return fell;}
@@ -187,7 +215,7 @@ function ForestGame(){
     trees:buildTrees(mulberry32(99)),tiles:buildWorld(mulberry32(7)),
     cam:{x:0,y:0},keys:{},logs:0,particles:[],droppedLogs:[],donateLogs:[],
     lastChop:0,lastDonate:0,altar:{x:ALTAR_X,y:ALTAR_Y,donated:0,flare:0,level:1},
-    nearTree:false,nearAltar:false,touch:{active:false,wx:0,wy:0,cx:0,cy:0},ripples:[],jacks:[],
+    nearTree:false,nearAltar:false,touch:{active:false,wx:0,wy:0,cx:0,cy:0},ripples:[],jacks:[],huts:[],
   });
 
   useEffect(()=>{setIsMobile('ontouchstart' in window||navigator.maxTouchPoints>0);},[]);
@@ -227,7 +255,7 @@ function ForestGame(){
     const g=G.current,n=g.jacks.length,price=jackPrice(n);
     if(!g.nearAltar||n>=JACK_MAX||g.altar.donated<price)return;
     g.altar.donated-=price;setDonated(g.altar.donated);
-    g.jacks.push({x:g.altar.x-60+n*30,y:g.altar.y+60,vx:0,vy:0,facing:"down",walkFrame:0,walkTimer:0,chopAnim:0,lastChop:0,target:null,carrying:false,shirt:JACK_SHIRTS[n%JACK_SHIRTS.length]});
+    g.jacks.push({x:g.altar.x-60+n*30,y:g.altar.y+60,vx:0,vy:0,facing:"down",walkFrame:0,walkTimer:0,chopAnim:0,lastChop:0,target:null,carrying:false,delivered:0,hut:null,shirt:JACK_SHIRTS[n%JACK_SHIRTS.length]});
     setJackCount(g.jacks.length);
   };
 
@@ -296,6 +324,8 @@ function ForestGame(){
       else if(touch.active&&nearest&&!nowNearAltar&&ts-g.lastChop>CHOP_COOLDOWN){doChop(nearest,ts,g,player,particles,droppedLogs);}
       for(const j of g.jacks){
         if(updateJack(j,g,ts,dt)){
+          j.delivered++;
+          if(j.delivered>=HUT_LOGS&&!j.hut){const spot=findHutSpot(g);if(spot){j.hut={...spot,color:j.shirt[0]};g.huts.push(j.hut);altar.huts=g.huts;for(let i=0;i<24;i++)particles.push({x:spot.x+(Math.random()-0.5)*80,y:spot.y-20-Math.random()*50,vx:(Math.random()-0.5)*5,vy:-Math.random()*4-1,life:1,size:5+Math.random()*8,color:["#c0956a","#b8913f","#8b5a35"][i%3],rot:0,rotV:(Math.random()-0.5)*0.3});}}
           altar.donated++;setDonated(altar.donated);setDonateAnim(a=>a+1);
           donateLogs.push({sx:j.x,sy:j.y-10,progress:0,delay:0,rot:(Math.random()-0.5)*1.2,height:55+Math.random()*40});
         }
@@ -315,14 +345,14 @@ function ForestGame(){
       g.cam.x+=(player.x-W/2-g.cam.x)*camLerp;g.cam.y+=(player.y-H/2-g.cam.y)*camLerp;
       const clampCam=(v,world,view)=>view>=world?(world-view)/2:Math.max(0,Math.min(v,world-view));
       g.cam.x=clampCam(g.cam.x,WORLD_W*TILE,W);g.cam.y=clampCam(g.cam.y,WORLD_H*TILE,H);
-      const camX=g.cam.x,camY=g.cam.y;
+      const camX=Math.round(g.cam.x),camY=Math.round(g.cam.y); // целые пиксели, чтобы между плитками не было швов
       ctx.clearRect(0,0,W,H);
       drawGrass(ctx,tiles,camX,camY,W,H);
       if(touch.active&&(Math.abs(touch.wx-player.x)>18||Math.abs(touch.wy-player.y)>18)){ctx.fillStyle="rgba(255,240,80,0.7)";drawTargetMarker(ctx,touch.wx-camX,touch.wy-camY,ts);}
       if(nowNearAltar){const pulse=0.3+0.2*Math.sin(ts*0.004);ctx.strokeStyle=`rgba(255,160,0,${pulse})`;ctx.lineWidth=2;ctx.setLineDash([6,6]);ctx.beginPath();ctx.arc(altar.x-camX,altar.y-camY,range,0,Math.PI*2);ctx.stroke();ctx.setLineDash([]);ctx.lineWidth=1;}
       drawSacredGround(ctx,altar.x-camX,altar.y-camY,altar.level,ts);
-      const renderList=[...trees.map(t=>({k:"tree",t,y:t.y})),{k:"altar",y:altar.y+10},...ALTAR_PROPS[altar.level-1].map(o=>({k:"prop",o,y:altar.y+o.y-8})),{k:"player",y:player.y},...g.jacks.map(j=>({k:"jack",j,y:j.y}))].sort((a,b)=>a.y-b.y);
-      for(const ro of renderList){if(ro.k==="tree"){const t=ro.t,sx=t.x-camX,sy=t.y-camY;if(sx>-120&&sx<W+120&&sy>-180&&sy<H+60)drawTree(ctx,t,camX,camY);}else if(ro.k==="altar"){drawAltar(ctx,altar,camX,camY,ts);}else if(ro.k==="prop"){drawProp(ctx,ro.o,altar.x+ro.o.x-camX,altar.y+ro.o.y-camY,ts);}else if(ro.k==="jack"){const j=ro.j;drawPlayer(ctx,j.x-camX,j.y-camY,j);if(j.carrying)drawLog(ctx,j.x-camX,j.y-camY-36,0);}else{player.rank=altar.level;drawPlayer(ctx,player.x-camX,player.y-camY,player);}}
+      const renderList=[...trees.map(t=>({k:"tree",t,y:t.y})),{k:"altar",y:altar.y+10},...ALTAR_PROPS[altar.level-1].map(o=>({k:"prop",o,y:altar.y+o.y-8})),{k:"player",y:player.y},...g.huts.map(h=>({k:"hut",h,y:h.y-8})),...g.jacks.map(j=>({k:"jack",j,y:j.y}))].sort((a,b)=>a.y-b.y);
+      for(const ro of renderList){if(ro.k==="tree"){const t=ro.t,sx=t.x-camX,sy=t.y-camY;if(sx>-120&&sx<W+120&&sy>-180&&sy<H+60)drawTree(ctx,t,camX,camY);}else if(ro.k==="altar"){drawAltar(ctx,altar,camX,camY,ts);}else if(ro.k==="prop"){drawProp(ctx,ro.o,altar.x+ro.o.x-camX,altar.y+ro.o.y-camY,ts);}else if(ro.k==="hut"){drawHut(ctx,ro.h,ro.h.x-camX,ro.h.y-camY);}else if(ro.k==="jack"){const j=ro.j;drawPlayer(ctx,j.x-camX,j.y-camY,j);if(j.carrying)drawLog(ctx,j.x-camX,j.y-camY-36,0);}else{player.rank=altar.level;drawPlayer(ctx,player.x-camX,player.y-camY,player);}}
       for(const dl of droppedLogs){const t=1-dl.life,x=dl.x-camX+t*80,y=dl.y-camY-Math.sin(t*Math.PI)*50;ctx.globalAlpha=dl.life;const sc=0.5+dl.life*0.5;ctx.save();ctx.translate(x,y);ctx.scale(sc,sc);drawLog(ctx,0,0,dl.rot);ctx.restore();ctx.globalAlpha=1;}
       for(const dl of donateLogs){if(dl.delay>0)continue;const t=dl.progress,lx=dl.sx+(altar.x-dl.sx)*t,ly=(dl.sy+(altar.y-24-dl.sy)*t)-Math.sin(t*Math.PI)*dl.height,alpha=t>0.75?(1-t)*4:1;ctx.globalAlpha=Math.max(0,alpha);const sc=0.55+0.1*(1-t);ctx.save();ctx.translate(lx-camX,ly-camY);ctx.scale(sc,sc);drawLog(ctx,0,0,dl.rot+t*3);ctx.restore();ctx.globalAlpha=1;}
       for(const p of particles){ctx.save();ctx.globalAlpha=p.life*0.85;ctx.translate(p.x-camX,p.y-camY);ctx.rotate(p.rot);ctx.fillStyle=p.color;ctx.fillRect(-p.size/2,-p.size/2,p.size,p.size);ctx.restore();}ctx.globalAlpha=1;
